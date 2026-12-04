@@ -12,7 +12,7 @@ Decide whether to adopt the Delly and SvABA upgrades in Tempo by comparing somat
 | Run | Branch | Delly | SvABA |
 |---|---|---|---|
 | R0 baseline | `feature/iris-migration-wgs` | 0.8.2 (`delly-bcftools:0.0.1`) | 1.1.3 (`svaba:0.0.1`) |
-| R1 | `test/iris-delly150-svaba` = R0 + `feature/upgrade_delly_v150` + `update/svaba` | 1.5.0 (`delly-bcftools:0.0.3`) | commit `ab39e3f` (`svaba:0.0.2`) |
+| R1 | `test/iris-delly150-svaba` = R0 + `feature/upgrade_delly_v150` + `update/svaba` | 1.5.0 (`delly-bcftools:0.0.4`) | commit `ab39e3f` (`svaba:0.0.2`) |
 | R2 | `test/iris-delly282-svaba` = R1 + Delly 2.8.2 changes | 2.8.2 (`delly-bcftools:0.0.5`) | commit `ab39e3f` (`svaba:0.0.2`) |
 
 Delly and SvABA changes are attributed per locus using the caller labels in the merged calls, so no SvABA-only run is needed. R1 vs R2 shares SvABA and so isolates Delly 1.5.0 vs 2.8.2.
@@ -23,7 +23,7 @@ Test branches exist only for this evaluation. If a configuration is adopted, the
 
 ### R1 `test/iris-delly150-svaba`
 - Branch from `feature/iris-migration-wgs`; merge `feature/upgrade_delly_v150` and `update/svaba`. Their `containers.config` hunks do not overlap with each other or with the base's SomaticAnnotateMaf change.
-- No code changes. Confirm `cmopipeline/delly-bcftools:0.0.3` and `cmopipeline/svaba:0.0.2` exist on Docker Hub; build and push if not.
+- No code changes. `feature/upgrade_delly_v150` points all three Delly processes to `cmopipeline/delly-bcftools:0.0.4` (Delly 1.5.0, confirmed on Docker Hub; commit `80c6d858`). Merge the latest `feature/upgrade_delly_v150` into R1 so R2 inherits it. Confirm `cmopipeline/svaba:0.0.2` exists on Docker Hub; build and push if not.
 
 ### R2 `test/iris-delly282-svaba`
 - Branch from R1.
