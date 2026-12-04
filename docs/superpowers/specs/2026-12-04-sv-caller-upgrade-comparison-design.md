@@ -27,7 +27,7 @@ Test branches exist only for this evaluation. If a configuration is adopted, the
 
 ### R2 `test/iris-delly282-svaba`
 - Branch from R1.
-- `containers/delly-bcftools/Dockerfile`: `delly_version=2.8.2`, `version.delly="2.8.2"`, `version.image="0.0.5"`; bump htslib if Delly 2.8.2 requires it. Build and push for `linux/amd64` and `linux/arm64`.
+- `containers/delly-bcftools/Dockerfile`: rewrite on `ubuntu:22.04` (multi-arch) with apt `bcftools`/`tabix` and the official Delly v2.8.2 release binary for the build's `TARGETARCH` (`delly-v2.8.2-linux-amd64` / `-linux-arm64`); `version.image="0.0.5"`. The old `halllab/bcftools:v1.9` base is amd64-only, so it cannot produce an arm64 image. Build and push for `linux/amd64` and `linux/arm64`. Note: bcftools moves from 1.9 to the Ubuntu 22.04 package (1.13) for the Delly processes.
 - `conf/containers.config`: `SomaticDellyCall`, `.*DellyCombine`, `GermlineDellyCall` → `cmopipeline/delly-bcftools:0.0.5`.
 - `delly call` → `delly sr` (renamed in Delly v2.3.0) in `modules/process/SV/SomaticDellyCall.nf` and `modules/process/GermSV/GermlineDellyCall.nf`.
 - CLI verification in the built image:
@@ -49,21 +49,19 @@ Before Iris, run each test branch locally with `-profile test` (Docker, Travis t
 - Command per run: `nextflow run <checkout>/dsl2.nf -profile iris --bamMapping inputs/<x>.tsv --pairing inputs/<x>_pairing.tsv --workflows sv --assayType genome|exome --outDir results/<R0|R1|R2>/<wgs|wes>`.
 - Head jobs submitted via `hpcgate submit`.
 - WGS and WES are separate runs (6 total). WGS is the primary comparison; WES checks the exome path and gives a smaller comparison.
-- R0 runs first; R1 and R2 run with `-resume <R0 session id>` and may run concurrently.
+- Separate launch directories per assay (`launch/wgs`, `launch/wes`). Within each, R0 runs first, then R1, then R2, each with `-resume <R0 session id>`. Runs are chained with SLURM `afterany` dependencies; they must not overlap, because two Nextflow runs cannot resume the same session concurrently.
 - Cache verification: Manta, facets and BRASS tasks in R1/R2 traces should be `CACHED`. If not, the comparison proceeds and the report notes possible rerun noise in those callers.
 - Failure check: the `iris` profile retries then ignores failed tasks, so a zero exit does not mean success. Inspect each trace for failed/ignored SV tasks. A pair is compared only if all three runs completed its SV workflow.
 
 ## 3. Comparison tool `sv_compare`
 
-Standalone Python 3 package on `tools/sv-compare`. Dependencies: Python 3 and pandas only; VCFs parsed with `gzip`.
+Standalone Python 3 package on `tools/sv-compare`. Python 3.6+ standard library only (no pandas), so it runs on Iris without installing anything; VCFs parsed with `gzip`.
 
 **Input:** `runs.tsv` with columns `run` (R0/R1/R2), `outDir`, `pairing` (path to pairing TSV); baseline is R0.
 
 Per pair, files read from `<outDir>/somatic/<tumor>__<normal>/`:
-- `delly/*.delly.vcf.gz`, plus the Manta, SvABA and BRASS (WGS) outputs
-- `combined_svs/intermediate_files/*.merged.vcf.gz`
-- `combined_svs/*.unfiltered.bedpe`
-- `combined_svs/*.final.bedpe`
+- raw: `delly/<pair>.delly.vcf.gz` (all SV types concatenated), `manta/*.manta.vcf.gz`, `svaba/*.svaba.somatic.sv.vcf.gz`, `brass/*.vcf.gz` (WGS)
+- merged and filtered: `combined_svs/<pair>.unfiltered.bedpe`. This holds every merged record (the bedpe form of `merged.vcf.gz`, i.e. calls with at least `passMin` callers) with its FILTER, merge INFO (`Callers`, `NumCallersPass`, `<caller>_filters`) and iAnnotateSV columns. Merged level = all rows; filtered level = `FILTER == PASS` rows, which is exactly `final.bedpe`.
 
 Exact Manta/SvABA/BRASS filenames are confirmed against real output during implementation.
 
@@ -85,7 +83,7 @@ Exact Manta/SvABA/BRASS filenames are confirmed against real output during imple
 
    Applied to merged calls (merged VCF) and filtered calls (`final.bedpe`, with `unfiltered.bedpe` used to explain PASS flips: filter tag changes or caller support below `passMin`). Categories:
    - shared-unchanged
-   - shared-changed (breakpoint shift, caller set, PASS status, read support)
+   - shared-changed (breakpoint shift, caller set / `NumCallersPass`, PASS status, FILTER value). Read support is not compared: merged records carry the representative caller's FORMAT fields, which are not comparable across callers.
    - lost
    - gained
 4. **`attribute.py`** — for every changed/lost/gained call, give the supporting callers in each run (merge labels), confirmed by a ±W lookup in each caller's raw VCF. Output labels like `svaba: lost support`, `delly: breakpoint shifted 240bp`, `manta: unchanged`.
