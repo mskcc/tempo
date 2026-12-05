@@ -4,6 +4,7 @@ Example:
   python3 -m sv_compare.cli --runs runs.tsv --oncokb cancerGeneList.tsv --label wgs --outdir out/wgs
 """
 import argparse
+import hashlib
 import os
 import sys
 
@@ -101,6 +102,12 @@ def compare_pair(pair, runs, baseline, genes, window, raw_window):
     return counts, matches, gene_out
 
 
+def sample_labels(pairs):
+    """{pair: 'S1'..'Sn'} in sha256 order of the pair name, so labels do not follow the pairing file."""
+    ordered = sorted(pairs, key=lambda p: hashlib.sha256(p.encode("utf-8")).hexdigest())
+    return {p: "S{}".format(i + 1) for i, p in enumerate(ordered)}
+
+
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
     runs = read_runs(args.runs)
@@ -141,7 +148,7 @@ def main(argv=None):
         ("Cancer-gene events", [g for g in gene_out if g["category"] != "shared_unchanged"], GENE_FIELDS),
     ])
 
-    labels = {p: "S{}".format(i + 1) for i, p in enumerate(complete)}
+    labels = sample_labels(complete)
     meta = {"label": args.label, "baseline": baseline, "runs": [r["run"] for r in runs],
             "window": args.window, "raw_window": args.raw_window,
             "n_pairs_compared": len(complete), "n_pairs_skipped": len(skipped)}

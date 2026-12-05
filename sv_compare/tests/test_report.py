@@ -21,3 +21,14 @@ def test_deid_summary_drops_coordinates():
     assert "1:100" not in str(out)
     assert out["attribution_summary"] == [
         {"comparison": "c", "level": "merged", "category": "lost", "label": "svaba: lost support", "n": 1}]
+
+
+def test_deid_summary_buckets_breakpoint_shifts():
+    labels = ["delly: breakpoint shifted 5bp", "manta: breakpoint shifted 100bp",
+              "svaba: breakpoint shifted 240bp", "brass: lost support"]
+    match = {"sample": "T__N", "comparison": "c", "level": "merged", "category": "shared_changed",
+             "attribution": "; ".join(labels)}
+    out = deid_summary({}, [], [match], [], {"T__N": "S1"})
+    assert [r["label"] for r in out["attribution_summary"]] == [
+        "brass: lost support", "delly: breakpoint shifted <=10bp",
+        "manta: breakpoint shifted <=100bp", "svaba: breakpoint shifted >100bp"]

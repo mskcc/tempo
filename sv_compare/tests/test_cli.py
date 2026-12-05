@@ -1,7 +1,7 @@
 import json
 import os
 
-from sv_compare.cli import main
+from sv_compare.cli import main, sample_labels
 from sv_compare.tests.helpers import bedpe_row, write_bedpe, write_vcf
 
 PAIR = "TUMORSECRET1__NORMALSECRET1"
@@ -75,3 +75,10 @@ def test_incomplete_pair_is_skipped(tmp_path):
     oncokb.write_text("Hugo Symbol\tMSK-IMPACT\nALK\tYes\n")
     main(["--runs", str(runs), "--oncokb", str(oncokb), "--outdir", str(tmp_path / "out")])
     assert json.loads((tmp_path / "out" / "summary_deid.json").read_text())["meta"]["n_pairs_skipped"] == 1
+
+
+def test_sample_labels_do_not_follow_pairing_order():
+    pairs = ["A__N", "B__N", "C__N", "D__N"]
+    labels = sample_labels(pairs)
+    assert sorted(labels.values()) == ["S1", "S2", "S3", "S4"]
+    assert sample_labels(list(reversed(pairs))) == labels

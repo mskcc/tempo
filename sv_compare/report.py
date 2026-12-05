@@ -1,7 +1,10 @@
 """Write comparison tables (TSV), an HTML report, and a de-identified JSON summary."""
 import html
 import json
+import re
 from collections import Counter
+
+_SHIFT = re.compile(r"(.*: breakpoint shifted )(\d+)bp$")
 
 
 def fmt_call(call):
@@ -65,15 +68,24 @@ def gene_summary(gene_rows):
     return out
 
 
+def shift_bucket(label):
+    """'delly: breakpoint shifted 37bp' -> 'delly: breakpoint shifted <=100bp'; other labels unchanged."""
+    m = _SHIFT.match(label)
+    if not m:
+        return label
+    n = int(m.group(2))
+    return m.group(1) + ("<=10bp" if n <= 10 else "<=100bp" if n <= 100 else ">100bp")
+
+
 def deid_summary(meta, count_rows, match_rows, gene_rows, sample_labels):
-    """Aggregate-only summary: samples relabeled S1..Sn; no IDs, no coordinates."""
+    """Aggregate-only summary: samples relabeled S1..Sn; no IDs, no coordinates (exact shifts bucketed)."""
     relabeled_counts = [dict(r, sample=sample_labels[r["sample"]]) for r in count_rows]
     relabeled_matches = [dict(r, sample=sample_labels[r["sample"]]) for r in match_rows]
     attribution = []
     for r in match_rows:
         for label in (r["attribution"].split("; ") if r["attribution"] else []):
             attribution.append({"comparison": r["comparison"], "level": r["level"],
-                                "category": r["category"], "label": label})
+                                "category": r["category"], "label": shift_bucket(label)})
     genes = [dict(r, sample=sample_labels[r["sample"]]) for r in gene_rows]
     return {
         "meta": meta,
