@@ -1,12 +1,9 @@
 """One-to-one matching of merged calls between a baseline run and a new run."""
+from .raw_counts import build_index, nearest, within
 
 
 def _bucket(call):
     return (call["svtype"], call["chrom_a"], call["chrom_b"], call["strands"])
-
-
-def _distance(a, b):
-    return max(abs(a["pos_a"] - b["pos_a"]), abs(a["pos_b"] - b["pos_b"]))
 
 
 def _changes(base, new, shift):
@@ -29,15 +26,11 @@ def match_calls(base, new, window):
     breakpoints are within `window` bp. Returns one result dict per call:
     category is shared_unchanged, shared_changed, lost (base only) or gained (new only).
     """
-    buckets = {}
-    for j, b in enumerate(new):
-        buckets.setdefault(_bucket(b), []).append(j)
+    index = build_index(new, _bucket)
     candidates = []
     for i, a in enumerate(base):
-        for j in buckets.get(_bucket(a), []):
-            d = _distance(a, new[j])
-            if d <= window:
-                candidates.append((d, i, j))
+        for d, j, _ in within(index, a, window, _bucket):
+            candidates.append((d, i, j))
     candidates.sort()
     used_base, used_new, results = set(), set(), []
     for d, i, j in candidates:
@@ -59,26 +52,21 @@ def match_calls(base, new, window):
     return results
 
 
-def find_best(call, pool, window):
-    """Closest compatible call in pool within window, or None."""
-    best = None
-    for other in pool:
-        if _bucket(other) != _bucket(call):
-            continue
-        d = _distance(call, other)
-        if d <= window and (best is None or d < best[0]):
-            best = (d, other)
-    return best[1] if best else None
+def find_best(call, pool_index, window):
+    """Closest compatible call within window, or None. pool_index: build_index(pool, _bucket)."""
+    hit = nearest(pool_index, call, window, _bucket)
+    return hit[1] if hit else None
 
 
 def explain_filter_flips(results, base_all, new_all, window):
     """For PASS-level results, note why a lost/gained call is absent from the other run's PASS set."""
+    base_index, new_index = build_index(base_all, _bucket), build_index(new_all, _bucket)
     for r in results:
         if r["category"] == "lost":
-            other = find_best(r["base"], new_all, window)
+            other = find_best(r["base"], new_index, window)
             r["filter_note"] = "new FILTER=" + other["filter"] if other else "absent from new merged calls"
         elif r["category"] == "gained":
-            other = find_best(r["new"], base_all, window)
+            other = find_best(r["new"], base_index, window)
             r["filter_note"] = "baseline FILTER=" + other["filter"] if other else "absent from baseline merged calls"
         else:
             r["filter_note"] = ""

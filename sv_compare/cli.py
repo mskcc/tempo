@@ -96,10 +96,16 @@ def compare_pair(pair, runs, baseline, genes, window, raw_window):
         filtered = explain_filter_flips(
             match_calls([c for c in base_calls if c["passed"]], [c for c in new_calls if c["passed"]], window),
             base_calls, new_calls, window)
+        # attribution depends only on the (base call, new call) pair, so the filtered level
+        # reuses what the merged level computed (keyed by object identity: same call dicts)
+        attributed = {}
         for level, results in (("merged", merged), ("filtered", filtered)):
             for r in results:
                 if r["category"] != "shared_unchanged":
-                    r["attribution"] = attribute(r["base"], r["new"], base_index, new_index, raw_window)
+                    key = (id(r["base"]), id(r["new"]))
+                    if key not in attributed:
+                        attributed[key] = attribute(r["base"], r["new"], base_index, new_index, raw_window)
+                    r["attribution"] = attributed[key]
                 row = result_row(pair, comparison, level, r)
                 matches.append(row)
             for g in gene_rows(results, genes):

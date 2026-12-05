@@ -58,3 +58,9 @@ def test_distinct_ids_are_not_collapsed(tmp_path):
         ("2", 3000, ".", "<DEL>", "PASS", "SVTYPE=DEL;END=4000"),
     ])
     assert len(load_raw(path)) == 4
+
+
+def test_nearest_ties_go_to_first_listed_call():
+    first, second = bp(140, 900), bp(60, 900)        # both 40bp away; second sorts first by pos_a
+    index = build_index([first, second, bp(5000, 9000)])
+    assert nearest(index, bp(100, 900), 50) == (40, first)

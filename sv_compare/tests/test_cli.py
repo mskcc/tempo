@@ -1,6 +1,7 @@
 import json
 import os
 
+import sv_compare.cli
 from sv_compare.cli import main, sample_labels
 from sv_compare.tests.helpers import bedpe_row, write_bedpe, write_vcf
 
@@ -103,3 +104,20 @@ def test_caller_missing_in_one_run_is_reported_and_not_attributed(tmp_path, caps
     assert "svaba:" not in (outdir / "matches.tsv").read_text()
     summary = json.loads((outdir / "summary_deid.json").read_text())
     assert summary["meta"]["callers_missing"] == ["svaba(R1)"]
+
+
+def test_attribution_computed_once_per_call_pair(tmp_path, monkeypatch):
+    pairing = tmp_path / "pairing.tsv"
+    pairing.write_text("NORMAL_ID\tTUMOR_ID\nNORMALSECRET1\tTUMORSECRET1\n")
+    r0 = make_run(tmp_path, "R0", svaba_has_del=True, delly_tra_pos=20000)
+    r1 = make_run(tmp_path, "R1", svaba_has_del=False, delly_tra_pos=20030)
+    runs = tmp_path / "runs.tsv"
+    runs.write_text("run\toutDir\tpairing\nR0\t{}\t{}\nR1\t{}\t{}\n".format(r0, pairing, r1, pairing))
+    oncokb = tmp_path / "oncokb.tsv"
+    oncokb.write_text("Hugo Symbol\tMSK-IMPACT\nALK\tYes\n")
+    calls = []
+    real = sv_compare.cli.attribute
+    monkeypatch.setattr(sv_compare.cli, "attribute", lambda *a: calls.append(a) or real(*a))
+    main(["--runs", str(runs), "--oncokb", str(oncokb), "--outdir", str(tmp_path / "out")])
+    # merged: TRA and DEL shared_changed; filtered: TRA reused, DEL lost (new pair) -> 3, not 4
+    assert len(calls) == 3
