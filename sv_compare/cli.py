@@ -4,8 +4,8 @@ Example:
   python3 -m sv_compare.cli --runs runs.tsv --oncokb cancerGeneList.tsv --label wgs --outdir out/wgs
 """
 import argparse
-import hashlib
 import os
+import random
 import sys
 
 from .attribute import attribute
@@ -120,9 +120,10 @@ def compare_pair(pair, runs, baseline, genes, window, raw_window):
 
 
 def sample_labels(pairs):
-    """{pair: 'S1'..'Sn'} in sha256 order of the pair name, so labels do not follow the pairing file."""
-    ordered = sorted(pairs, key=lambda p: hashlib.sha256(p.encode("utf-8")).hexdigest())
-    return {p: "S{}".format(i + 1) for i, p in enumerate(ordered)}
+    """{pair: 'S1'..'Sn'} in a random order, so labels cannot be recomputed from the pairing file."""
+    shuffled = list(pairs)
+    random.SystemRandom().shuffle(shuffled)
+    return {p: "S{}".format(i + 1) for i, p in enumerate(shuffled)}
 
 
 def main(argv=None):

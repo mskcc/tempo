@@ -82,3 +82,8 @@ def test_event_key_svaba_fallback_only_for_svaba_ids():
         event_key(rec("1", 100, "<DEL>", {}, vid="MantaDEL:1:0:1:0:0:1"))
     assert event_key(rec("1", 100, "<DEL>", {}, vid=".")) != event_key(rec("1", 200, "<DEL>", {}, vid="."))
     assert "id:." not in event_key(rec("1", 100, "<DEL>", {}, vid="."))
+
+
+def test_type_classified_after_ordering():
+    call = normalize_raw(rec("1", 5000, "]1:1000]N", {"SVTYPE": "BND"}, vid="r2"))
+    assert (call["pos_a"], call["pos_b"], call["strands"], call["svtype"]) == (1000, 5000, "+-", "DEL")

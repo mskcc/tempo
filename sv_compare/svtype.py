@@ -85,32 +85,33 @@ def normalize_raw(rec):
     declared = base_type(declared_raw)
     tandem_repeat = ":TR" in str(declared_raw) or ":TR" in rec["alt"]
     partner = bnd_partner(rec["alt"])
+    known = ""  # declared type we keep as is; otherwise classified from the ordered breakpoints
     if declared in ("BND", "TRA", "") and partner:
         chrom_b, pos_b, strands = partner
-        svtype = classify(rec["chrom"], chrom_b, strands)
     else:
         chrom_b = info.get("CHR2", rec["chrom"])
         pos_b = int(info.get("POS2", info.get("END", rec["pos"])))
         strands = strands_from_info(info)
         if declared in ("DEL", "DUP", "INV", "INS") and chrom_b == rec["chrom"]:
-            svtype = declared
-        else:
-            svtype = classify(rec["chrom"], chrom_b, strands)
-    if not strands:  # e.g. Manta <DEL>/<DUP> carry no strand info
-        strands = _DEFAULT_STRANDS.get(svtype, "")
-    call = {
+            known = declared
+    call = order_breakpoints({
         "id": rec["id"],
         "chrom_a": rec["chrom"],
         "pos_a": rec["pos"],
         "chrom_b": chrom_b,
         "pos_b": pos_b,
         "strands": strands,
-        "svtype": svtype,
+        "svtype": known,
         "tr": tandem_repeat,
         "passed": rec["filter"] in ("PASS", "."),
         "event": event_key(rec),
-    }
-    return order_breakpoints(call)
+    })
+    # classify after ordering: a second mate (e.g. 1:5000 ]1:1000]N) has its strands flipped there
+    if not known:
+        call["svtype"] = classify(call["chrom_a"], call["chrom_b"], call["strands"])
+    if not call["strands"]:  # e.g. Manta <DEL>/<DUP> carry no strand info
+        call["strands"] = _DEFAULT_STRANDS.get(call["svtype"], "")
+    return call
 
 
 def event_key(rec):

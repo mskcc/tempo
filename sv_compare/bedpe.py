@@ -31,10 +31,7 @@ def read_bedpe(path):
             chrom_a, chrom_b = row["#CHROM_A"], row["CHROM_B"]
             strands = row["STRAND_A"] + row["STRAND_B"]
             declared = base_type(row["TYPE"])
-            if declared in ("DEL", "DUP", "INV", "INS") and chrom_a == chrom_b:
-                svtype = declared
-            else:
-                svtype = classify(chrom_a, chrom_b, strands)
+            known = declared if declared in ("DEL", "DUP", "INV", "INS") and chrom_a == chrom_b else ""
             call = {
                 "id": row["ID"],
                 "chrom_a": chrom_a,
@@ -42,7 +39,7 @@ def read_bedpe(path):
                 "chrom_b": chrom_b,
                 "pos_b": _mid(row["START_B"], row["END_B"]),
                 "strands": strands,
-                "svtype": svtype,
+                "svtype": known,
                 "filter": row["FILTER"],
                 "passed": row["FILTER"] == "PASS",
                 "callers": tuple(sorted(c for c in str(info.get("Callers", "")).split(",") if c)),
@@ -50,5 +47,8 @@ def read_bedpe(path):
             }
             for col in ANNOTATION_COLUMNS:
                 call[col] = row.get(col, ".") or "."
-            calls.append(order_breakpoints(call, PAIRED_COLUMNS))
+            order_breakpoints(call, PAIRED_COLUMNS)
+            if not known:  # classify after ordering so type and strands agree
+                call["svtype"] = classify(call["chrom_a"], call["chrom_b"], call["strands"])
+            calls.append(call)
     return calls

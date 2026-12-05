@@ -31,3 +31,9 @@ def test_read_bedpe_utf8(tmp_path):
     bedpe.write_bytes(("#CHROM_A\tSTART_A\tEND_A\tCHROM_B\tSTART_B\tEND_B\tID\tSTRAND_A\tSTRAND_B\tTYPE\tFILTER\tgene1\n"
                        "1\t99\t101\t1\t499\t501\tsv1\t+\t-\tDEL\tPASS\tG\u00e9NE\n").encode("utf-8"))
     assert read_bedpe(str(bedpe))[0]["gene1"] == "G\u00e9NE"
+
+
+def test_read_bedpe_classifies_after_ordering(tmp_path):
+    path = write_bedpe(tmp_path, "x.bedpe", [bedpe_row("1", 5000, "1", 1000, "-+", "BND")])
+    c = read_bedpe(path)[0]
+    assert (c["pos_a"], c["pos_b"], c["strands"], c["svtype"]) == (1000, 5000, "+-", "DEL")

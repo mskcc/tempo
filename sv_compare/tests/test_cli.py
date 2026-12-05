@@ -83,11 +83,17 @@ def test_incomplete_pair_is_skipped(tmp_path):
     assert json.loads((tmp_path / "out" / "summary_deid.json").read_text())["meta"]["n_pairs_skipped"] == 1
 
 
-def test_sample_labels_do_not_follow_pairing_order():
+def test_sample_labels_are_a_random_permutation(monkeypatch):
     pairs = ["A__N", "B__N", "C__N", "D__N"]
     labels = sample_labels(pairs)
-    assert sorted(labels.values()) == ["S1", "S2", "S3", "S4"]
-    assert sample_labels(list(reversed(pairs))) == labels
+    assert set(labels) == set(pairs) and sorted(labels.values()) == ["S1", "S2", "S3", "S4"]
+
+    class Reverse(object):  # stands in for random.SystemRandom: order comes from the shuffle only
+        def shuffle(self, items):
+            items.reverse()
+    monkeypatch.setattr(sv_compare.cli.random, "SystemRandom", Reverse)
+    assert sample_labels(pairs) == {"D__N": "S1", "C__N": "S2", "B__N": "S3", "A__N": "S4"}
+    assert pairs == ["A__N", "B__N", "C__N", "D__N"]   # caller's list untouched
 
 
 def test_caller_missing_in_one_run_is_reported_and_not_attributed(tmp_path, capsys):
