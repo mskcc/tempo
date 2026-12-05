@@ -21,29 +21,37 @@ process SomaticDellyCall {
     --outfile ${idTumor}__${idNormal}_${svType}.bcf \
     ${bamTumor} ${bamNormal}
 
-  echo "${idTumor}\ttumor\n${idNormal}\tcontrol" > samples.tsv
+  if [ "\$(bcftools query -l ${idTumor}__${idNormal}_${svType}.bcf | wc -l)" -eq 0 ] ; then
+    # Delly >= 2.x writes a BCF without sample columns when it finds no ${svType} calls,
+    # and delly filter rejects it. Emit an empty VCF that keeps both sample columns instead.
+    bcftools view -h ${idTumor}__${idNormal}_${svType}.bcf | \\
+      sed -E '\$ s/(\\tFORMAT)?\$/\\tFORMAT\\t${idTumor}\\t${idNormal}/' | \\
+      bgzip -c > ${idTumor}__${idNormal}_${svType}.delly.vcf.gz
+  else
+    echo "${idTumor}\ttumor\n${idNormal}\tcontrol" > samples.tsv
 
-  delly filter \
-    --filter somatic \
-    -a .05 \
-    --samples samples.tsv \
-    --outfile ${idTumor}__${idNormal}_${svType}.filter.bcf \
-    ${idTumor}__${idNormal}_${svType}.bcf
+    delly filter \
+      --filter somatic \
+      -a .05 \
+      --samples samples.tsv \
+      --outfile ${idTumor}__${idNormal}_${svType}.filter.bcf \
+      ${idTumor}__${idNormal}_${svType}.bcf
 
-  # Filter variants that have low supporting reads in the tumor or high supporting reads in the normal
-  # DV = discordant reads
-  # RV = split reads
-  bcftools view \\
-    -s ${idTumor},${idNormal} \\
-    ${idTumor}__${idNormal}_${svType}.filter.bcf | \\
-  bcftools filter \\
-    --soft-filter tumor_read_supp -m + \\
-    -e "FORMAT/DV[0] < 5 | FORMAT/RV[0] < 2" | \\
-  bcftools filter \\
-    --soft-filter normal_read_supp -m + \\
-    -e "FORMAT/DV[1] > 0 | FORMAT/RV[1] > 0" | \\
-  bcftools view --output-type z > \\
-    ${idTumor}__${idNormal}_${svType}.delly.vcf.gz
+    # Filter variants that have low supporting reads in the tumor or high supporting reads in the normal
+    # DV = discordant reads
+    # RV = split reads
+    bcftools view \\
+      -s ${idTumor},${idNormal} \\
+      ${idTumor}__${idNormal}_${svType}.filter.bcf | \\
+    bcftools filter \\
+      --soft-filter tumor_read_supp -m + \\
+      -e "FORMAT/DV[0] < 5 | FORMAT/RV[0] < 2" | \\
+    bcftools filter \\
+      --soft-filter normal_read_supp -m + \\
+      -e "FORMAT/DV[1] > 0 | FORMAT/RV[1] > 0" | \\
+    bcftools view --output-type z > \\
+      ${idTumor}__${idNormal}_${svType}.delly.vcf.gz
+  fi
 
   tabix --preset vcf ${idTumor}__${idNormal}_${svType}.delly.vcf.gz
   """

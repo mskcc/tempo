@@ -21,12 +21,20 @@ process GermlineDellyCall {
     --outfile ${idNormal}_${svType}.bcf \
     ${bamNormal}
 
-  delly filter \
-    --filter germline \
-    --outfile ${idNormal}_${svType}.filter.bcf \
-    ${idNormal}_${svType}.bcf
+  if [ "\$(bcftools query -l ${idNormal}_${svType}.bcf | wc -l)" -eq 0 ] ; then
+    # Delly >= 2.x writes a BCF without sample columns when it finds no ${svType} calls,
+    # and delly filter rejects it. Emit an empty VCF that keeps the sample column instead.
+    bcftools view -h ${idNormal}_${svType}.bcf | \\
+      sed -E '\$ s/(\\tFORMAT)?\$/\\tFORMAT\\t${idNormal}/' | \\
+      bgzip -c > ${idNormal}_${svType}.delly.vcf.gz
+  else
+    delly filter \
+      --filter germline \
+      --outfile ${idNormal}_${svType}.filter.bcf \
+      ${idNormal}_${svType}.bcf
 
-  bcftools view --output-type z ${idNormal}_${svType}.filter.bcf > ${idNormal}_${svType}.delly.vcf.gz
+    bcftools view --output-type z ${idNormal}_${svType}.filter.bcf > ${idNormal}_${svType}.delly.vcf.gz
+  fi
   tabix --preset vcf ${idNormal}_${svType}.delly.vcf.gz
   """
 }
