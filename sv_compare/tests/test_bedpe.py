@@ -24,3 +24,10 @@ def test_read_bedpe_orders_breakpoints_naturally(tmp_path):
     c = read_bedpe(path)[0]
     assert (c["chrom_a"], c["pos_a"], c["chrom_b"], c["pos_b"], c["strands"]) == ("2", 1000, "10", 5000, "-+")
     assert (c["gene1"], c["site1"], c["gene2"], c["site2"]) == ("GENEB", "Exon 1 of GENEB(-)", "GENEA", "Intron of GENEA(+)")
+
+
+def test_read_bedpe_utf8(tmp_path):
+    bedpe = tmp_path / "u.bedpe"
+    bedpe.write_bytes(("#CHROM_A\tSTART_A\tEND_A\tCHROM_B\tSTART_B\tEND_B\tID\tSTRAND_A\tSTRAND_B\tTYPE\tFILTER\tgene1\n"
+                       "1\t99\t101\t1\t499\t501\tsv1\t+\t-\tDEL\tPASS\tG\u00e9NE\n").encode("utf-8"))
+    assert read_bedpe(str(bedpe))[0]["gene1"] == "G\u00e9NE"
