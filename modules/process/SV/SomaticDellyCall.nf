@@ -21,7 +21,8 @@ process SomaticDellyCall {
     --outfile ${idTumor}__${idNormal}_${svType}.bcf \
     ${bamTumor} ${bamNormal}
 
-  if [ "\$(bcftools query -l ${idTumor}__${idNormal}_${svType}.bcf | wc -l)" -eq 0 ] ; then
+  delly_samples=\$(bcftools query -l ${idTumor}__${idNormal}_${svType}.bcf)
+  if [ -z "\$delly_samples" ] ; then
     # Delly >= 2.x writes a BCF without sample columns when it finds no ${svType} calls,
     # and delly filter rejects it. Emit an empty VCF that keeps both sample columns instead.
     bcftools view -h ${idTumor}__${idNormal}_${svType}.bcf | \\
