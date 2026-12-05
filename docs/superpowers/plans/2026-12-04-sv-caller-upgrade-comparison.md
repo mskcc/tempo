@@ -2231,26 +2231,39 @@ for r in r0 r1 r2; do
 done
 ```
 
-- [ ] **Step 5: Create `sv_compare/iris/outputs_summary.sh`** (file-name suffixes per caller folder with the sample-derived part of each name replaced by `<name>`, or `<name>_<TYPE>` for Delly per-type files, plus iAnnotateSV column names)
+- [ ] **Step 5: Create `sv_compare/iris/outputs_summary.sh`** (file names per caller folder with the pair directory's tumor and normal IDs replaced literally by `<tumor>`/`<normal>`, plus iAnnotateSV column names)
 
 ```bash
 #!/bin/bash
-# File-name suffixes per SV caller folder, plus the columns after NORMAL_ID in one
-# unfiltered.bedpe (the iAnnotateSV columns). Only the caller folder and the part of each
-# basename after its first '.' are printed; the part before it (sample-derived: pair name,
-# or <tumor>_vs_<normal> for BRASS) becomes <name>, or <name>_<TYPE> for Delly's per-type files.
+# File names per SV caller folder, plus the columns after NORMAL_ID in one unfiltered.bedpe
+# (the iAnnotateSV columns). Each pair directory is <tumor>__<normal>; in the path relative to
+# it, those exact strings are replaced literally (no regex, longer first) by <tumor> and <normal>,
+# e.g. delly/<tumor>__<normal>_DEL.delly.vcf.gz or brass/<tumor>_vs_<normal>.annot.vcf.gz.
+# The pair directory itself is never printed.
 # Usage: outputs_summary.sh <results/<run>/<assay> dir>
 set -euo pipefail
 cd "$1/somatic"
 for c in delly manta svaba brass combined_svs; do
   echo "== $c"
-  find . -path "./*/$c/*" \( -name '*.vcf.gz' -o -name '*.bedpe' \) | while read -r f; do
-    base=${f##*/}
-    stem=${base%%.*}
-    name="<name>"
-    if [[ $stem =~ _(DEL|DUP|INV|BND|INS)$ ]]; then name="<name>_${BASH_REMATCH[1]}"; fi
-    echo "$c/$name${base#"$stem"}"
-  done | sort | uniq -c
+  find . -path "./*/$c/*" \( -name '*.vcf.gz' -o -name '*.bedpe' \) | awk '
+    # replace every literal occurrence of old in s by new
+    function lit(s, old, new,   out, i) {
+      if (old == "") return s
+      out = ""
+      while ((i = index(s, old)) > 0) { out = out substr(s, 1, i - 1) new; s = substr(s, i + length(old)) }
+      return out s
+    }
+    {
+      p = substr($0, 3)                                    # drop leading ./
+      pair = substr(p, 1, index(p, "/") - 1); rel = substr(p, length(pair) + 2)
+      k = index(pair, "__")
+      if (k > 0) { t = substr(pair, 1, k - 1); n = substr(pair, k + 2) } else { t = pair; n = "" }
+      # \001/\002 placeholders so the shorter ID cannot match inside an inserted token
+      if (length(n) > length(t)) { rel = lit(rel, n, "\002"); rel = lit(rel, t, "\001") }
+      else { rel = lit(rel, t, "\001"); rel = lit(rel, n, "\002") }
+      rel = lit(lit(rel, "\001", "<tumor>"), "\002", "<normal>")
+      print rel
+    }' | sort | uniq -c
 done
 echo "== unfiltered.bedpe columns after NORMAL_ID"
 # -print -quit and awk 'exit' instead of `| head -1`, which can SIGPIPE the writer under pipefail
@@ -2284,18 +2297,18 @@ print("gene summary rows:", len(summary["genes"]))
 
 ```bash
 chmod +x sv_compare/iris/*.sh
-T=$SCRATCH/fake && mkdir -p $T/launch $T/res/somatic/TA__NB/delly $T/res/somatic/TA__NB/brass $T/res/somatic/TA__NB/combined_svs
+T=$SCRATCH/fake && P='T.1-x__N+2.y' && B="$T/res/somatic/$P" && mkdir -p $T/launch "$B/delly" "$B/brass" "$B/combined_svs"
 printf 'task_id\tprocess\tstatus\n1\tsv_wf:SomaticDellyCall\tCOMPLETED\n2\tSomaticRunManta\tCACHED\n' > $T/launch/trace-r0.txt
-touch $T/res/somatic/TA__NB/delly/TA__NB.delly.vcf.gz $T/res/somatic/TA__NB/delly/TA__NB_DEL.delly.vcf.gz $T/res/somatic/TA__NB/brass/TA_vs_NB.annot.vcf.gz
-printf '##x\n#CHROM_A\tNORMAL_ID\tgene1\tsite1\n' > $T/res/somatic/TA__NB/combined_svs/TA__NB.unfiltered.bedpe
+touch "$B/delly/$P.delly.vcf.gz" "$B/delly/${P}_DEL.delly.vcf.gz" "$B/brass/T.1-x_vs_N+2.y.annot.vcf.gz"
+printf '##x\n#CHROM_A\tNORMAL_ID\tgene1\tsite1\n' > "$B/combined_svs/$P.unfiltered.bedpe"
 sv_compare/iris/trace_summary.sh $T/launch
 sv_compare/iris/outputs_summary.sh $T/res
-sv_compare/iris/outputs_summary.sh $T/res | grep -c 'TA\|NB' || true
+sv_compare/iris/outputs_summary.sh $T/res | grep -cF -e 'T.1' -e '1-x' -e 'N+2' -e '2.y' || true
 echo '{"counts":[{"level":"raw","caller":"manta","run":"R0","n":3},{"level":"raw","caller":"manta","run":"R1","n":3}],"genes":[]}' > $T/s.json
 python3 sv_compare/iris/stable_callers.py $T/s.json
 ```
 
-Expected: `1 SomaticDellyCall COMPLETED`, `1 SomaticRunManta CACHED`, `== r1: no trace-r1.txt`; `delly/<name>.delly.vcf.gz`, `delly/<name>_DEL.delly.vcf.gz`, `brass/<name>.annot.vcf.gz` and `combined_svs/<name>.unfiltered.bedpe`; columns `gene1`, `site1`; `0` (no sample-derived text printed); `manta R0 3`, `manta R1 3`.
+Expected: `1 SomaticDellyCall COMPLETED`, `1 SomaticRunManta CACHED`, `== r1: no trace-r1.txt`; `delly/<tumor>__<normal>.delly.vcf.gz`, `delly/<tumor>__<normal>_DEL.delly.vcf.gz`, `brass/<tumor>_vs_<normal>.annot.vcf.gz` and `combined_svs/<tumor>__<normal>.unfiltered.bedpe`; columns `gene1`, `site1`; `0` (no ID or ID fragment printed, even with `.`, `-` and `+` in the IDs); `manta R0 3`, `manta R1 3`.
 
 - [ ] **Step 8: Render one script and syntax-check it**
 
@@ -2430,7 +2443,7 @@ Expected:
 hpcgate run 'bash WORKROOT/code/sv-compare/sv_compare/iris/outputs_summary.sh WORKROOT/results/r0/wgs'
 ```
 
-Expected: delly shows `delly/<name>.delly.vcf.gz` (the concatenated file) plus per-type files (`delly/<name>_DEL.delly.vcf.gz`, ...); svaba shows `svaba/<name>.reheader.svaba.somatic.sv.vcf.gz`; brass shows its VCF name(s) as `brass/<name>.<suffix>`; if no unfiltered.bedpe exists yet the last block says `no unfiltered.bedpe found`; the last block lists iAnnotateSV column names including `gene1 site1 gene2 site2 fusion`. If any pattern or column name differs from `RAW_PATTERNS` in `sv_compare/discover.py` or `ANNOTATION_COLUMNS` in `sv_compare/bedpe.py`, update them locally (and the matching test), rerun the tests, commit, have the user push, and `git -C WORKROOT/code/sv-compare pull` via `hpcgate run`.
+Expected: delly shows `delly/<tumor>__<normal>.delly.vcf.gz` (the concatenated file) plus per-type files (`delly/<tumor>__<normal>_DEL.delly.vcf.gz`, ...); svaba shows `svaba/<tumor>__<normal>.reheader.svaba.somatic.sv.vcf.gz`; brass shows its VCF name(s), e.g. `brass/<tumor>_vs_<normal>.annot.vcf.gz`; any remaining text that looks sample-derived means a file name does not use the exact pair IDs — stop and report only that it happened; if no unfiltered.bedpe exists yet the last block says `no unfiltered.bedpe found`; the last block lists iAnnotateSV column names including `gene1 site1 gene2 site2 fusion`. If any pattern or column name differs from `RAW_PATTERNS` in `sv_compare/discover.py` or `ANNOTATION_COLUMNS` in `sv_compare/bedpe.py`, update them locally (and the matching test), rerun the tests, commit, have the user push, and `git -C WORKROOT/code/sv-compare pull` via `hpcgate run`.
 
 - [ ] **Step 6: Delly 2.8.2 checks deferred from the smoke test** (counts only)
 
