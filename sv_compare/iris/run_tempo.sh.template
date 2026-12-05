@@ -16,17 +16,25 @@ for f in trace-__RUN__.txt report-__RUN__.html timeline-__RUN__.html; do
   if [ -e "$f" ]; then mv "$f" "$f.$(date +%Y%m%d%H%M%S)"; fi
 done
 
-RESUME=""
-if [ "__RUN__" != "r0" ]; then
-  # .nextflow/history is tab-separated: timestamp, duration, run name, status, revision, session id, command
-  SID=$(awk -F'\t' '$3 == "r0-__ASSAY__" {print $6}' .nextflow/history | tail -1)
-  if [ -z "$SID" ]; then echo "no r0-__ASSAY__ session in .nextflow/history" >&2; exit 1; fi
-  RESUME="-resume $SID"
+# r1 and r2 must not run concurrently in one launch directory: both would resume the same r0
+# session (Nextflow locks a session's cache) and append to the same .nextflow/history.
+# .nextflow/history is tab-separated: timestamp, duration, run name, status, revision, session id, command
+history_sid() {  # $1: awk condition; prints the session id of the last matching line (none if no history)
+  if [ -f .nextflow/history ]; then awk -F'\t' "$1 {sid=\$6} END {print sid}" .nextflow/history; fi
+}
+# A retry of this run resumes its own latest session; a first r1/r2 attempt resumes the latest
+# successful r0 session; a first r0 attempt starts fresh.
+SID=$(history_sid '$3 ~ "^__RUN__-__ASSAY__-"')
+if [ -z "$SID" ] && [ "__RUN__" != "r0" ]; then
+  SID=$(history_sid '$3 ~ "^r0-__ASSAY__-" && $4 == "OK"')
+  if [ -z "$SID" ]; then echo "no successful r0-__ASSAY__ session in .nextflow/history" >&2; exit 1; fi
 fi
+RESUME=""
+if [ -n "$SID" ]; then RESUME="-resume $SID"; fi
 
 nextflow run __WORKROOT__/code/__RUN__/dsl2.nf \
   -profile iris \
-  -name __RUN__-__ASSAY__ \
+  -name __RUN__-__ASSAY__-$(date +%Y%m%d%H%M%S) \
   --assayType __ASSAYTYPE__ \
   --workflows sv \
   --bamMapping __WORKROOT__/inputs/__ASSAY___bamMapping.tsv \
