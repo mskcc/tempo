@@ -10,6 +10,12 @@ set -euo pipefail
 cd __WORKROOT__/launch/__ASSAY__
 __NXF_SETUP__
 
+# Nextflow >= 23 will not overwrite an existing trace/report/timeline (it silently skips writing),
+# so keep any copies from an earlier attempt of this run under a timestamped name.
+for f in trace-__RUN__.txt report-__RUN__.html timeline-__RUN__.html; do
+  if [ -e "$f" ]; then mv "$f" "$f.$(date +%Y%m%d%H%M%S)"; fi
+done
+
 RESUME=""
 if [ "__RUN__" != "r0" ]; then
   # .nextflow/history is tab-separated: timestamp, duration, run name, status, revision, session id, command

@@ -207,13 +207,17 @@ java -version 2>&1 | head -1
 docker info --format '{{.ServerVersion}}'
 ```
 
-If Java is missing, stop and ask the user to install a JDK (Nextflow 21.10.1 needs Java 8–17, e.g. `brew install openjdk@17`).
+If Java is missing, stop and ask the user to install a JDK 17 (`brew install openjdk@17`, keg-only; prefix Nextflow commands with `export JAVA_HOME=/opt/homebrew/opt/openjdk@17 PATH=/opt/homebrew/opt/openjdk@17/bin:$PATH;`).
 
-- [ ] **Step 2: Install Nextflow 21.10.1 (the CI version) into scratch**
+- [ ] **Step 2: Install Nextflow 25.04.7 into scratch**
+
+The Iris base branch sets `nextflowVersion = '>=25.04.7'` and uses the `array` process directive; the 21.10.1 in `.travis.yml` cannot parse it.
 
 ```bash
-mkdir -p $SCRATCH/nf && cd $SCRATCH/nf && curl -fsSL get.nextflow.io | NXF_VER=21.10.1 bash && ./nextflow -version | head -3
+mkdir -p $SCRATCH/nf25 && cd $SCRATCH/nf25 && curl -fsSL get.nextflow.io | NXF_VER=25.04.7 bash && ./nextflow -version | head -3
 ```
+
+Use `$SCRATCH/nf25/nextflow` below. Nextflow 25 will not overwrite an existing `trace.txt`; delete-free workaround: pass `-with-trace trace-<run>-<n>.txt` with a new name per attempt.
 
 - [ ] **Step 3: Build the 0.0.5 image for the local platform so the test profile can use it before it is pushed**
 
@@ -253,6 +257,8 @@ for r in r1 r2; do echo "== $r"; awk -F'\t' 'NR>1 {print $4, $6}' $SCRATCH/wt/$r
 ```
 
 The `test` profile's errorStrategy ignores failures after retries, so check the trace status column for `FAILED`, not just the exit code.
+
+**Execution finding (2026-12-05):** Delly 2.8.2 `delly sr` writes a BCF with no sample columns when an SV type has no calls, and `delly filter` then exits 1 ("BCF/VCF file has no sample genotypes!"). Fixed on R2 in commit `7a1091e8`: both Delly processes emit an empty VCF that keeps the sample columns in that case. The CI test data yields zero SV calls, so Steps 6–7 cannot be answered locally; they are repeated on the first Iris R2 outputs (Task 18, Step 6).
 
 - [ ] **Step 6: Check how Delly 2.8.2 labels tandem repeats**
 
@@ -1834,6 +1840,12 @@ set -euo pipefail
 cd __WORKROOT__/launch/__ASSAY__
 __NXF_SETUP__
 
+# Nextflow >= 23 will not overwrite an existing trace/report/timeline (it silently skips writing),
+# so keep any copies from an earlier attempt of this run under a timestamped name.
+for f in trace-__RUN__.txt report-__RUN__.html timeline-__RUN__.html; do
+  if [ -e "$f" ]; then mv "$f" "$f.$(date +%Y%m%d%H%M%S)"; fi
+done
+
 RESUME=""
 if [ "__RUN__" != "r0" ]; then
   # .nextflow/history is tab-separated: timestamp, duration, run name, status, revision, session id, command
@@ -2003,7 +2015,7 @@ hpcgate status
 hpcgate run 'command -v nextflow; nextflow -version 2>&1 | grep -i version | head -2; module avail nextflow 2>&1 | tail -5; python3 --version; command -v singularity apptainer'
 ```
 
-Record how Nextflow is made available (e.g. `module load nextflow/<ver>` or a path) as `NXF_SETUP` for rendering. If `python3` is older than 3.6, stop and ask the user.
+Record how Nextflow is made available (e.g. `module load nextflow/<ver>` or a path) as `NXF_SETUP` for rendering. The branches require **Nextflow >= 25.04.7**; if Iris only offers older versions, stop and ask the user (a per-user install with `NXF_VER=25.04.7` is an option). If `python3` is older than 3.6, stop and ask the user.
 
 - [ ] **Step 2: Create the folder layout and clone the four branches**
 
@@ -2102,6 +2114,15 @@ hpcgate run 'bash WORKROOT/code/sv-compare/sv_compare/iris/outputs_summary.sh WO
 ```
 
 Expected: delly shows `delly/<pair>.delly.vcf.gz` (the concatenated file) plus per-type files; svaba shows `.reheader.svaba.somatic.sv.vcf.gz`; brass shows its VCF name(s); the last block lists iAnnotateSV column names including `gene1 site1 gene2 site2 fusion`. If any pattern or column name differs from `RAW_PATTERNS` in `sv_compare/discover.py` or `ANNOTATION_COLUMNS` in `sv_compare/bedpe.py`, update them locally (and the matching test), rerun the tests, commit, have the user push, and `git -C WORKROOT/code/sv-compare pull` via `hpcgate run`.
+
+- [ ] **Step 6: Delly 2.8.2 checks deferred from the smoke test** (counts only)
+
+```bash
+hpcgate run 'cd WORKROOT/results/r2/wgs/somatic && for f in $(find . -path "*/delly/*_*.delly.vcf.gz" | head -20); do gzip -dc $f | grep -v "^#" | cut -f5,8 | grep -oE "SVTYPE=[^;]+"; done | sort | uniq -c; \
+  gzip -dc $(find . -path "*/delly/*_DEL.delly.vcf.gz" | head -1) | grep "^##FORMAT" | grep -oE "ID=(DV|RV)" | sort -u'
+```
+
+Expected: `ID=DV` and `ID=RV`. If any `SVTYPE=DEL:TR`/`INS:TR` appears, apply the Task 5 Step 6 normalization on R2, have the user push, and rerun R2 (resume) before comparing.
 
 ### Task 19: Run the comparison on Iris
 
