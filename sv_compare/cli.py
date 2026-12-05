@@ -36,7 +36,10 @@ def parse_args(argv):
                         "breakpoint can come from a different caller")
     p.add_argument("--label", default="sv_compare", help="label used in report titles, e.g. wgs")
     p.add_argument("--outdir", required=True)
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.baseline and args.baseline not in [r["run"] for r in read_runs(args.runs)]:
+        p.error("--baseline {} is not a run in {}".format(args.baseline, args.runs))
+    return args
 
 
 def load_run(out_dir, pair):
@@ -169,7 +172,8 @@ def main(argv=None):
     meta = {"label": args.label, "baseline": baseline, "runs": [r["run"] for r in runs],
             "window": args.window, "raw_window": args.raw_window,
             "n_pairs_compared": len(complete), "n_pairs_skipped": len(skipped),
-            "callers_missing": callers_missing}
+            "callers_missing": callers_missing, "oncokb_file": os.path.basename(args.oncokb),
+            "n_genes": len(genes), "n_impact": sum(1 for g in genes.values() if g)}
     write_json(out("summary_deid.json"), deid_summary(meta, counts, matches, gene_out, labels))
 
     # stdout carries aggregates only (no sample IDs or coordinates)

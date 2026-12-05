@@ -1,6 +1,8 @@
 import json
 import os
 
+import pytest
+
 import sv_compare.cli
 from sv_compare.cli import main, sample_labels
 from sv_compare.tests.helpers import bedpe_row, write_bedpe, write_vcf
@@ -63,6 +65,8 @@ def test_end_to_end(tmp_path):
         assert secret not in summary_text
     summary = json.loads(summary_text)
     assert summary["meta"]["n_pairs_compared"] == 1
+    assert (summary["meta"]["oncokb_file"], summary["meta"]["n_genes"], summary["meta"]["n_impact"]) == ("oncokb.tsv", 2, 2)
+    assert summary["meta"]["callers_missing"] == []
     assert {r["sample"] for r in summary["counts"]} == {"S1"}
     assert any(g["gene"] == "ALK" and g["category"] == "lost" for g in summary["genes"])
 
@@ -121,3 +125,10 @@ def test_attribution_computed_once_per_call_pair(tmp_path, monkeypatch):
     main(["--runs", str(runs), "--oncokb", str(oncokb), "--outdir", str(tmp_path / "out")])
     # merged: TRA and DEL shared_changed; filtered: TRA reused, DEL lost (new pair) -> 3, not 4
     assert len(calls) == 3
+
+
+def test_unknown_baseline_is_an_argument_error(tmp_path):
+    runs = tmp_path / "runs.tsv"
+    runs.write_text("run\toutDir\tpairing\nR0\tx\ty\n")
+    with pytest.raises(SystemExit):
+        main(["--runs", str(runs), "--baseline", "R9", "--oncokb", "o.tsv", "--outdir", str(tmp_path / "out")])

@@ -58,16 +58,22 @@ def find_best(call, pool_index, window):
     return hit[1] if hit else None
 
 
+def _flip_note(other, run):
+    if other is None:
+        return "absent from {} merged calls".format(run)
+    if other["passed"]:  # it is in the PASS set, so it was matched one-to-one to a different call
+        return "matched to another PASS call"
+    return "{} FILTER={}".format(run, other["filter"])
+
+
 def explain_filter_flips(results, base_all, new_all, window):
     """For PASS-level results, note why a lost/gained call is absent from the other run's PASS set."""
     base_index, new_index = build_index(base_all, _bucket), build_index(new_all, _bucket)
     for r in results:
         if r["category"] == "lost":
-            other = find_best(r["base"], new_index, window)
-            r["filter_note"] = "new FILTER=" + other["filter"] if other else "absent from new merged calls"
+            r["filter_note"] = _flip_note(find_best(r["base"], new_index, window), "new")
         elif r["category"] == "gained":
-            other = find_best(r["new"], base_index, window)
-            r["filter_note"] = "baseline FILTER=" + other["filter"] if other else "absent from baseline merged calls"
+            r["filter_note"] = _flip_note(find_best(r["new"], base_index, window), "baseline")
         else:
             r["filter_note"] = ""
     return results

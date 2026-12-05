@@ -18,7 +18,7 @@ def read_bedpe(path):
     merged calls line up with raw calls.
     """
     calls, header = [], None
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         for line in fh:
             if line.startswith("##"):
                 continue

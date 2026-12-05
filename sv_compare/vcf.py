@@ -3,7 +3,9 @@ import gzip
 
 
 def open_text(path):
-    return gzip.open(path, "rt") if str(path).endswith(".gz") else open(path)
+    if str(path).endswith(".gz"):
+        return gzip.open(path, "rt", encoding="utf-8")
+    return open(path, encoding="utf-8")
 
 
 def parse_info(text):

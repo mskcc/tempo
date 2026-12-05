@@ -45,3 +45,11 @@ def test_filter_flip_explained():
     new_all = [call(100, 900, filt="minPassFilter")]
     r = explain_filter_flips(match_calls(base_pass, [], 100), base_pass, new_all, 100)
     assert r[0]["filter_note"] == "new FILTER=minPassFilter"
+
+
+def test_filter_flip_when_other_run_call_already_matched():
+    base_pass = [call(100, 900), call(105, 900)]
+    new_all = [call(100, 900)]
+    r = explain_filter_flips(match_calls(base_pass, new_all, 100), base_pass, new_all, 100)
+    lost = [x for x in r if x["category"] == "lost"]
+    assert len(lost) == 1 and lost[0]["filter_note"] == "matched to another PASS call"
