@@ -1,0 +1,13 @@
+#!/bin/bash
+# Render an Iris job script from a template.
+# Usage: render.sh <template> <out> <WORKROOT> <ASSAY wgs|wes> [RUN r0|r1|r2] [NXF_SETUP]
+set -euo pipefail
+template=$1; out=$2; workroot=$3; assay=$4; run=${5:-}; nxf_setup=${6:-true}
+case "$assay" in wgs) assaytype=genome ;; wes) assaytype=exome ;; *) echo "assay must be wgs or wes" >&2; exit 1 ;; esac
+sed -e "s#__WORKROOT__#${workroot}#g" \
+    -e "s#__ASSAYTYPE__#${assaytype}#g" \
+    -e "s#__ASSAY__#${assay}#g" \
+    -e "s#__RUN__#${run}#g" \
+    -e "s#__NXF_SETUP__#${nxf_setup}#g" \
+    "$template" > "$out"
+echo "wrote $out"

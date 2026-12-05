@@ -1,0 +1,15 @@
+#!/bin/bash
+#SBATCH --job-name=sv-compare-__ASSAY__
+#SBATCH --partition=cmobic_cpu
+#SBATCH --time=12:00:00
+#SBATCH --mem=16G
+#SBATCH --cpus-per-task=1
+#SBATCH --output=__WORKROOT__/compare/__ASSAY__/sv_compare.%j.log
+set -euo pipefail
+mkdir -p __WORKROOT__/compare/__ASSAY__
+cd __WORKROOT__/code/sv-compare
+python3 -m sv_compare.cli \
+  --runs __WORKROOT__/compare/__ASSAY__/runs.tsv \
+  --oncokb __WORKROOT__/inputs/cancerGeneList.tsv \
+  --label __ASSAY__ \
+  --outdir __WORKROOT__/compare/__ASSAY__

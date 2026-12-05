@@ -1,0 +1,32 @@
+#!/bin/bash
+#SBATCH --job-name=tempo-__RUN__-__ASSAY__
+#SBATCH --partition=cmobic_cpu
+#SBATCH --time=7-00:00:00
+#SBATCH --mem=8G
+#SBATCH --cpus-per-task=2
+#SBATCH --output=__WORKROOT__/launch/__ASSAY__/tempo-__RUN__.%j.log
+# Nextflow head job for one Tempo run (rendered by render.sh; no sample IDs in here).
+set -euo pipefail
+cd __WORKROOT__/launch/__ASSAY__
+__NXF_SETUP__
+
+RESUME=""
+if [ "__RUN__" != "r0" ]; then
+  # .nextflow/history is tab-separated: timestamp, duration, run name, status, revision, session id, command
+  SID=$(awk -F'\t' '$3 == "r0-__ASSAY__" {print $6}' .nextflow/history | tail -1)
+  if [ -z "$SID" ]; then echo "no r0-__ASSAY__ session in .nextflow/history" >&2; exit 1; fi
+  RESUME="-resume $SID"
+fi
+
+nextflow run __WORKROOT__/code/__RUN__/dsl2.nf \
+  -profile iris \
+  -name __RUN__-__ASSAY__ \
+  --assayType __ASSAYTYPE__ \
+  --workflows sv \
+  --bamMapping __WORKROOT__/inputs/__ASSAY___bamMapping.tsv \
+  --pairing __WORKROOT__/inputs/__ASSAY___pairing.tsv \
+  --outDir __WORKROOT__/results/__RUN__/__ASSAY__ \
+  -with-trace trace-__RUN__.txt \
+  -with-report report-__RUN__.html \
+  -with-timeline timeline-__RUN__.html \
+  $RESUME
