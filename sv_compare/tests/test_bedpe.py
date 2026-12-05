@@ -14,3 +14,13 @@ def test_read_bedpe_fields(tmp_path):
     assert calls[0]["callers"] == ("delly", "manta")
     assert calls[0]["gene1"] == "TP53"
     assert calls[1]["passed"] is False and calls[1]["filter"] == "minPassFilter"
+
+
+def test_read_bedpe_orders_breakpoints_naturally(tmp_path):
+    path = write_bedpe(tmp_path, "x.bedpe", [
+        bedpe_row("10", 5000, "2", 1000, "+-", "BND", gene1="GENEA", site1="Intron of GENEA(+)",
+                  gene2="GENEB", site2="Exon 1 of GENEB(-)"),
+    ])
+    c = read_bedpe(path)[0]
+    assert (c["chrom_a"], c["pos_a"], c["chrom_b"], c["pos_b"], c["strands"]) == ("2", 1000, "10", 5000, "-+")
+    assert (c["gene1"], c["site1"], c["gene2"], c["site2"]) == ("GENEB", "Exon 1 of GENEB(-)", "GENEA", "Intron of GENEA(+)")

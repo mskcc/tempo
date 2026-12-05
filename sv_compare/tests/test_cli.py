@@ -7,7 +7,7 @@ from sv_compare.tests.helpers import bedpe_row, write_bedpe, write_vcf
 PAIR = "TUMORSECRET1__NORMALSECRET1"
 
 
-def make_run(root, label, svaba_has_del, delly_tra_pos):
+def make_run(root, label, svaba_has_del, delly_tra_pos, with_svaba=True):
     out = os.path.join(str(root), label)
     base = os.path.join(out, "somatic", PAIR)
     write_vcf(base, "delly/{}.delly.vcf.gz".format(PAIR), [
@@ -21,7 +21,8 @@ def make_run(root, label, svaba_has_del, delly_tra_pos):
              ("17", 7570000, "9:2", "]2:{}]N".format(delly_tra_pos), "PASS", "SVTYPE=BND")]
     if svaba_has_del:
         svaba.append(("1", 1000, "8:1", "N[1:5000[", "PASS", "SVTYPE=BND"))
-    write_vcf(base, "svaba/{}.reheader.svaba.somatic.sv.vcf.gz".format(PAIR), svaba)
+    if with_svaba:
+        write_vcf(base, "svaba/{}.reheader.svaba.somatic.sv.vcf.gz".format(PAIR), svaba)
     rows = [bedpe_row("2", delly_tra_pos, "17", 7570000, "+-", "BND", callers="delly,svaba",
                       gene2="TP53", site2="Intron of TP53(-)", tumor="TUMORSECRET1", normal="NORMALSECRET1", sv_id="t1")]
     if svaba_has_del:
@@ -82,3 +83,23 @@ def test_sample_labels_do_not_follow_pairing_order():
     labels = sample_labels(pairs)
     assert sorted(labels.values()) == ["S1", "S2", "S3", "S4"]
     assert sample_labels(list(reversed(pairs))) == labels
+
+
+def test_caller_missing_in_one_run_is_reported_and_not_attributed(tmp_path, capsys):
+    pairing = tmp_path / "pairing.tsv"
+    pairing.write_text("NORMAL_ID\tTUMOR_ID\nNORMALSECRET1\tTUMORSECRET1\n")
+    r0 = make_run(tmp_path, "R0", svaba_has_del=True, delly_tra_pos=20000)
+    r1 = make_run(tmp_path, "R1", svaba_has_del=False, delly_tra_pos=20030, with_svaba=False)
+    runs = tmp_path / "runs.tsv"
+    runs.write_text("run\toutDir\tpairing\nR0\t{}\t{}\nR1\t{}\t{}\n".format(r0, pairing, r1, pairing))
+    oncokb = tmp_path / "oncokb.tsv"
+    oncokb.write_text("Hugo Symbol\tMSK-IMPACT\nALK\tYes\n")
+    outdir = tmp_path / "out"
+    main(["--runs", str(runs), "--oncokb", str(oncokb), "--outdir", str(outdir)])
+    out = capsys.readouterr().out
+    assert "callers missing in some runs: svaba(R1)" in out
+    for secret in ("TUMORSECRET1", "NORMALSECRET1"):
+        assert secret not in out
+    assert "svaba:" not in (outdir / "matches.tsv").read_text()
+    summary = json.loads((outdir / "summary_deid.json").read_text())
+    assert summary["meta"]["callers_missing"] == ["svaba(R1)"]

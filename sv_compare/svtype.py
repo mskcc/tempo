@@ -6,6 +6,9 @@ TYPES = ("TRA", "INS", "INV", "DEL", "DUP", "BND")
 _BND_ALT = re.compile(r"([\[\]])([^\[\]:]+):(\d+)([\[\]])")
 _CT_STRANDS = {"3to5": "+-", "5to3": "-+", "3to3": "++", "5to5": "--"}
 _STRAND_TYPES = {"+-": "DEL", "-+": "DUP", "++": "INV", "--": "INV"}
+_DEFAULT_STRANDS = {"DEL": "+-", "DUP": "-+"}
+_SEX_MITO_RANK = {"X": 1, "Y": 2, "M": 3, "MT": 3}
+_SVABA_ID = re.compile(r"\d+:[12]$")
 
 
 def base_type(svtype):
@@ -48,12 +51,30 @@ def _flip(strands):
     return strands[::-1] if len(strands) == 2 else strands
 
 
-def order_breakpoints(call):
-    """Put the lexically smaller (chrom, pos) first so mates and runs line up."""
-    if (call["chrom_b"], call["pos_b"]) < (call["chrom_a"], call["pos_a"]):
+def chrom_key(chrom):
+    """Natural chromosome order (leading 'chr' ignored): 1..22, X, Y, M/MT, then others lexically."""
+    c = str(chrom)
+    if c.lower().startswith("chr"):
+        c = c[3:]
+    if c.isdigit():
+        return (0, int(c), "")
+    if c.upper() in _SEX_MITO_RANK:
+        return (_SEX_MITO_RANK[c.upper()], 0, "")
+    return (4, 0, c)
+
+
+def order_breakpoints(call, paired_fields=()):
+    """Put the breakpoint that comes first in natural (chrom, pos) order on side a.
+
+    Raw calls and merged bedpe calls both go through here so they line up.
+    Swapping sides also flips the strands and swaps each (field_a, field_b) in paired_fields.
+    """
+    if (chrom_key(call["chrom_b"]), call["pos_b"]) < (chrom_key(call["chrom_a"]), call["pos_a"]):
         call["chrom_a"], call["chrom_b"] = call["chrom_b"], call["chrom_a"]
         call["pos_a"], call["pos_b"] = call["pos_b"], call["pos_a"]
         call["strands"] = _flip(call["strands"])
+        for field_a, field_b in paired_fields:
+            call[field_a], call[field_b] = call[field_b], call[field_a]
     return call
 
 
@@ -75,6 +96,8 @@ def normalize_raw(rec):
             svtype = declared
         else:
             svtype = classify(rec["chrom"], chrom_b, strands)
+    if not strands:  # e.g. Manta <DEL>/<DUP> carry no strand info
+        strands = _DEFAULT_STRANDS.get(svtype, "")
     call = {
         "id": rec["id"],
         "chrom_a": rec["chrom"],
@@ -93,10 +116,13 @@ def normalize_raw(rec):
 def event_key(rec):
     """Key shared by the two mate records of one breakend event."""
     info = rec["info"]
-    if "EVENT" in info:
-        return "event:" + str(info["EVENT"])
+    # MATEID first: Manta gives both junctions of an inversion the same EVENT
     if "MATEID" in info:
         return "mate:" + "|".join(sorted([rec["id"], str(info["MATEID"])]))
-    if ":" in rec["id"]:  # SvABA ids look like 1234:1 / 1234:2
+    if "EVENT" in info:
+        return "event:" + str(info["EVENT"])
+    if _SVABA_ID.match(rec["id"]):  # SvABA mates: 1234:1 / 1234:2
         return "svaba:" + rec["id"].rsplit(":", 1)[0]
+    if rec["id"] == ".":  # no id: one event per record
+        return "pos:{}:{}:{}".format(rec["chrom"], rec["pos"], rec["alt"])
     return "id:" + rec["id"]

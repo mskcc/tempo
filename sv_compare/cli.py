@@ -72,7 +72,15 @@ def result_row(pair, comparison, level, r):
     }
 
 
+def missing_callers(loaded):
+    """{(caller, run)} for callers with a raw VCF in some runs of this pair but not in `run`."""
+    raw_by_run = {run_label: set(raw) for run_label, (_, raw) in loaded.items()}
+    all_callers = set().union(*raw_by_run.values())
+    return {(caller, run_label) for run_label, have in raw_by_run.items() for caller in all_callers - have}
+
+
 def compare_pair(pair, runs, baseline, genes, window, raw_window):
+    """Return (count rows, match rows, gene rows, {(caller, run)} of callers missing in a run)."""
     loaded = {run["run"]: load_run(run["outDir"], pair) for run in runs}
     counts, matches, gene_out = [], [], []
     for run_label, (calls, raw) in loaded.items():
@@ -99,7 +107,7 @@ def compare_pair(pair, runs, baseline, genes, window, raw_window):
                 row.update({"gene": g["gene"], "impact": g["impact"], "category": g["category"],
                             "effect_base": g["effect_base"], "effect_new": g["effect_new"]})
                 gene_out.append(row)
-    return counts, matches, gene_out
+    return counts, matches, gene_out, missing_callers(loaded)
 
 
 def sample_labels(pairs):
@@ -120,12 +128,15 @@ def main(argv=None):
     if not os.path.isdir(args.outdir):
         os.makedirs(args.outdir)
 
-    counts, matches, gene_out = [], [], []
+    counts, matches, gene_out, missing = [], [], [], set()
     for pair in complete:
-        c, m, g = compare_pair(pair, runs, baseline, genes, args.window, args.raw_window)
+        c, m, g, mc = compare_pair(pair, runs, baseline, genes, args.window, args.raw_window)
         counts += c
         matches += m
         gene_out += g
+        missing |= mc
+    # caller names and run labels only; such callers are left out of attribution
+    callers_missing = ["{}({})".format(caller, run) for caller, run in sorted(missing)]
 
     out = lambda name: os.path.join(args.outdir, name)
     write_tsv(out("counts.tsv"), counts, COUNT_FIELDS)
@@ -151,11 +162,14 @@ def main(argv=None):
     labels = sample_labels(complete)
     meta = {"label": args.label, "baseline": baseline, "runs": [r["run"] for r in runs],
             "window": args.window, "raw_window": args.raw_window,
-            "n_pairs_compared": len(complete), "n_pairs_skipped": len(skipped)}
+            "n_pairs_compared": len(complete), "n_pairs_skipped": len(skipped),
+            "callers_missing": callers_missing}
     write_json(out("summary_deid.json"), deid_summary(meta, counts, matches, gene_out, labels))
 
     # stdout carries aggregates only (no sample IDs or coordinates)
     print("pairs compared: {}  skipped: {}".format(len(complete), len(skipped)))
+    if callers_missing:
+        print("callers missing in some runs: " + ", ".join(callers_missing))
     for row in match_totals:
         print("{comparison}\t{level}\t{category}\t{n}".format(**row))
     return 0

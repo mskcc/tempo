@@ -1,4 +1,4 @@
-from sv_compare.svtype import base_type, bnd_partner, classify, normalize_raw
+from sv_compare.svtype import base_type, bnd_partner, chrom_key, classify, event_key, normalize_raw, order_breakpoints
 
 
 def rec(chrom, pos, alt, info, vid="r1", filt="PASS"):
@@ -54,3 +54,31 @@ def test_delly_old_bnd_with_chr2():
 def test_filtered_record_not_passed():
     call = normalize_raw(rec("1", 100, "<DUP>", {"SVTYPE": "DUP", "END": "400"}, filt="LowQual"))
     assert call["passed"] is False and call["svtype"] == "DUP"
+
+
+def test_chromosomes_in_natural_order():
+    chroms = ["chrX", "chr10", "GL000220.1", "chrM", "chr2", "chrY", "chr1"]
+    assert sorted(chroms, key=chrom_key) == ["chr1", "chr2", "chr10", "chrX", "chrY", "chrM", "GL000220.1"]
+    assert chrom_key("chr10") > chrom_key("chr2") and chrom_key("10") > chrom_key("2")
+    call = order_breakpoints({"chrom_a": "chr10", "pos_a": 5, "chrom_b": "chr2", "pos_b": 9, "strands": "+-"})
+    assert (call["chrom_a"], call["pos_a"], call["chrom_b"], call["strands"]) == ("chr2", 9, "chr10", "-+")
+
+
+def test_del_dup_get_default_strands():
+    assert normalize_raw(rec("1", 100, "<DEL>", {"SVTYPE": "DEL", "END": "900"}))["strands"] == "+-"
+    assert normalize_raw(rec("1", 100, "<DUP>", {"SVTYPE": "DUP", "END": "900"}))["strands"] == "-+"
+    assert normalize_raw(rec("1", 100, "<INS>", {"SVTYPE": "INS", "END": "101"}))["strands"] == ""
+
+
+def test_event_key_prefers_mateid_over_event():
+    a = rec("1", 100, "N]1:900]", {"SVTYPE": "BND", "MATEID": "b", "EVENT": "e1"}, vid="a")
+    c = rec("1", 110, "[1:910[N", {"SVTYPE": "BND", "MATEID": "d", "EVENT": "e1"}, vid="c")
+    assert event_key(a) != event_key(c)
+
+
+def test_event_key_svaba_fallback_only_for_svaba_ids():
+    assert event_key(rec("1", 100, "N[1:900[", {}, vid="12:1")) == event_key(rec("1", 900, "]1:100]N", {}, vid="12:2"))
+    assert event_key(rec("1", 100, "<DEL>", {}, vid="MantaDEL:1:0:1:0:0:0")) != \
+        event_key(rec("1", 100, "<DEL>", {}, vid="MantaDEL:1:0:1:0:0:1"))
+    assert event_key(rec("1", 100, "<DEL>", {}, vid=".")) != event_key(rec("1", 200, "<DEL>", {}, vid="."))
+    assert "id:." not in event_key(rec("1", 100, "<DEL>", {}, vid="."))

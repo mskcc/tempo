@@ -1,8 +1,10 @@
 """Read Tempo's combined_svs/*.unfiltered.bedpe (svtools bedpe + merge INFO + iAnnotateSV)."""
-from .svtype import base_type, classify
+from .svtype import base_type, classify, order_breakpoints
 from .vcf import parse_info
 
 ANNOTATION_COLUMNS = ("gene1", "site1", "gene2", "site2", "fusion")
+# Swapped with the breakpoints so each side keeps its own annotation
+PAIRED_COLUMNS = (("gene1", "gene2"), ("site1", "site2"))
 
 
 def _mid(start, end):
@@ -10,7 +12,11 @@ def _mid(start, end):
 
 
 def read_bedpe(path):
-    """Return a list of merged-call dicts. Missing annotation columns become '.'."""
+    """Return a list of merged-call dicts. Missing annotation columns become '.'.
+
+    Breakpoints are put in natural chromosome order (svtools writes karyotypic order) so
+    merged calls line up with raw calls.
+    """
     calls, header = [], None
     with open(path) as fh:
         for line in fh:
@@ -44,5 +50,5 @@ def read_bedpe(path):
             }
             for col in ANNOTATION_COLUMNS:
                 call[col] = row.get(col, ".") or "."
-            calls.append(call)
+            calls.append(order_breakpoints(call, PAIRED_COLUMNS))
     return calls

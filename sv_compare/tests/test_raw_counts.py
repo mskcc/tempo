@@ -17,8 +17,44 @@ def test_mates_collapse_to_one_event(tmp_path):
 
 
 def test_nearest_respects_window():
-    a = {"chrom_a": "1", "pos_a": 100, "chrom_b": "1", "pos_b": 900}
-    b = {"chrom_a": "1", "pos_a": 150, "chrom_b": "1", "pos_b": 880}
+    a = {"chrom_a": "1", "pos_a": 100, "chrom_b": "1", "pos_b": 900, "svtype": "DEL", "strands": "+-"}
+    b = {"chrom_a": "1", "pos_a": 150, "chrom_b": "1", "pos_b": 880, "svtype": "DEL", "strands": "+-"}
     index = build_index([b])
     assert nearest(index, a, 50) == (50, b)
     assert nearest(index, a, 49) is None
+
+
+def bp(pos_a, pos_b, svtype="DEL", strands="+-", chrom_a="1", chrom_b="1"):
+    return {"chrom_a": chrom_a, "pos_a": pos_a, "chrom_b": chrom_b, "pos_b": pos_b,
+            "svtype": svtype, "strands": strands}
+
+
+def test_nearest_requires_same_strands():
+    index = build_index([bp(100, 900, "INV", "--")])
+    assert nearest(index, bp(100, 900, "INV", "++"), 50) is None
+    assert nearest(index, bp(100, 900, "INV", ""), 50) is not None   # no strand info: type only
+
+
+def test_nearest_requires_same_type():
+    index = build_index([bp(100, 900, "DUP", "-+")])
+    assert nearest(index, bp(100, 900, "DEL", "+-"), 50) is None
+
+
+def test_manta_junctions_sharing_event_stay_separate(tmp_path):
+    path = write_vcf(tmp_path, "manta.vcf.gz", [
+        ("1", 1000, "MantaBND:5:0:1:0:0:0:0", "N]1:5000]", "PASS", "SVTYPE=BND;MATEID=MantaBND:5:0:1:0:0:0:1;EVENT=MantaBND:5:0:1:0:0:0"),
+        ("1", 5000, "MantaBND:5:0:1:0:0:0:1", "N]1:1000]", "PASS", "SVTYPE=BND;MATEID=MantaBND:5:0:1:0:0:0:0;EVENT=MantaBND:5:0:1:0:0:0"),
+        ("1", 1010, "MantaBND:5:0:2:0:0:0:0", "[1:5010[N", "PASS", "SVTYPE=BND;MATEID=MantaBND:5:0:2:0:0:0:1;EVENT=MantaBND:5:0:1:0:0:0"),
+        ("1", 5010, "MantaBND:5:0:2:0:0:0:1", "[1:1010[N", "PASS", "SVTYPE=BND;MATEID=MantaBND:5:0:2:0:0:0:0;EVENT=MantaBND:5:0:1:0:0:0"),
+    ])
+    assert sorted(c["strands"] for c in load_raw(path)) == ["++", "--"]
+
+
+def test_distinct_ids_are_not_collapsed(tmp_path):
+    path = write_vcf(tmp_path, "x.vcf.gz", [
+        ("1", 1000, "MantaDEL:1:0:1:0:0:0", "<DEL>", "PASS", "SVTYPE=DEL;END=2000"),
+        ("1", 3000, "MantaDEL:1:0:1:0:0:1", "<DEL>", "PASS", "SVTYPE=DEL;END=4000"),
+        ("2", 1000, ".", "<DEL>", "PASS", "SVTYPE=DEL;END=2000"),
+        ("2", 3000, ".", "<DEL>", "PASS", "SVTYPE=DEL;END=4000"),
+    ])
+    assert len(load_raw(path)) == 4

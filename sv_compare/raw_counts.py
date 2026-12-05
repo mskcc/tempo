@@ -30,10 +30,19 @@ def build_index(calls):
     return index
 
 
+def compatible(a, b):
+    """Same svtype, and same strands when both calls have strand info."""
+    if a["svtype"] != b["svtype"]:
+        return False
+    return not (a["strands"] and b["strands"]) or a["strands"] == b["strands"]
+
+
 def nearest(index, call, window):
-    """Closest indexed call with both breakpoints within window: (distance, call) or None."""
+    """Closest compatible indexed call with both breakpoints within window: (distance, call) or None."""
     best = None
     for other in index.get((call["chrom_a"], call["chrom_b"]), []):
+        if not compatible(other, call):
+            continue
         d = max(abs(other["pos_a"] - call["pos_a"]), abs(other["pos_b"] - call["pos_b"]))
         if d <= window and (best is None or d < best[0]):
             best = (d, other)
