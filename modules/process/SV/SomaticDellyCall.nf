@@ -14,7 +14,7 @@ process SomaticDellyCall {
 
   script:
   """
-  delly call \
+  delly sr \
     --svtype ${svType} \
     --genome ${genomeFile} \
     --exclude ${svCallingExcludeRegions} \
