@@ -400,6 +400,8 @@ def write_bedpe(dirpath, name, rows):
 - [ ] **Step 3: Write the failing test `sv_compare/tests/test_vcf.py`**
 
 ```python
+import gzip
+
 from sv_compare.vcf import parse_info, read_vcf
 from sv_compare.tests.helpers import write_vcf
 
@@ -415,6 +417,13 @@ def test_read_vcf_skips_headers(tmp_path):
     assert len(recs) == 1
     assert recs[0]["chrom"] == "1" and recs[0]["pos"] == 100
     assert recs[0]["info"]["END"] == "500"
+
+
+def test_utf8_text_is_read(tmp_path):
+    vcf = tmp_path / "u.vcf.gz"
+    with gzip.open(str(vcf), "wb") as fh:
+        fh.write("#h\n1\t100\tx1\tN\t<DEL>\t.\tPASS\tNOTE=caf\u00e9;END=500\n".encode("utf-8"))
+    assert list(read_vcf(str(vcf)))[0]["info"]["NOTE"] == "caf\u00e9"
 ```
 
 - [ ] **Step 4: Run it — expect failure**
@@ -430,7 +439,9 @@ import gzip
 
 
 def open_text(path):
-    return gzip.open(path, "rt") if str(path).endswith(".gz") else open(path)
+    if str(path).endswith(".gz"):
+        return gzip.open(path, "rt", encoding="utf-8")
+    return open(path, encoding="utf-8")
 
 
 def parse_info(text):
@@ -466,7 +477,7 @@ def read_vcf(path):
 - [ ] **Step 6: Run — expect pass**
 
 Run: `python3 -m pytest sv_compare/tests/test_vcf.py -q`
-Expected: `2 passed`
+Expected: `3 passed`
 
 - [ ] **Step 7: Commit**
 
@@ -481,12 +492,12 @@ git commit -m "sv_compare: package skeleton, test helpers, VCF reader"
 - Create: `sv_compare/svtype.py`
 - Test: `sv_compare/tests/test_svtype.py`
 
-Conventions: strands use the svtools/bedpe convention (`+-` DEL, `-+` DUP, `++`/`--` INV). Breakend ALT parsing: `t[p[` → `+-`, `t]p]` → `++`, `]p]t` → `-+`, `[p[t` → `--`. Breakpoints are ordered so the lexically smaller `(chrom, pos)` comes first (strands flipped with them) so mates and runs line up. SvABA labels everything BND, so its type comes from chromosomes + strands.
+Conventions: strands use the svtools/bedpe convention (`+-` DEL, `-+` DUP, `++`/`--` INV). Breakend ALT parsing: `t[p[` → `+-`, `t]p]` → `++`, `]p]t` → `-+`, `[p[t` → `--`. Breakpoints are ordered so the smaller `(chrom, pos)` in natural chromosome order (leading `chr` ignored; 1..22, X, Y, M/MT, then others lexically) comes first (strands flipped with them); raw calls and merged bedpe calls share this ordering so they line up. DEL/DUP without strand info get `+-`/`-+`. Breakend mates collapse by `MATEID`, then `EVENT`, then SvABA ids `<n>:1`/`<n>:2`; records with id `.` are keyed by position. SvABA labels everything BND, so its type comes from chromosomes + strands.
 
 - [ ] **Step 1: Write the failing test `sv_compare/tests/test_svtype.py`**
 
 ```python
-from sv_compare.svtype import base_type, bnd_partner, classify, normalize_raw
+from sv_compare.svtype import base_type, bnd_partner, chrom_key, classify, event_key, normalize_raw, order_breakpoints
 
 
 def rec(chrom, pos, alt, info, vid="r1", filt="PASS"):
@@ -542,6 +553,34 @@ def test_delly_old_bnd_with_chr2():
 def test_filtered_record_not_passed():
     call = normalize_raw(rec("1", 100, "<DUP>", {"SVTYPE": "DUP", "END": "400"}, filt="LowQual"))
     assert call["passed"] is False and call["svtype"] == "DUP"
+
+
+def test_chromosomes_in_natural_order():
+    chroms = ["chrX", "chr10", "GL000220.1", "chrM", "chr2", "chrY", "chr1"]
+    assert sorted(chroms, key=chrom_key) == ["chr1", "chr2", "chr10", "chrX", "chrY", "chrM", "GL000220.1"]
+    assert chrom_key("chr10") > chrom_key("chr2") and chrom_key("10") > chrom_key("2")
+    call = order_breakpoints({"chrom_a": "chr10", "pos_a": 5, "chrom_b": "chr2", "pos_b": 9, "strands": "+-"})
+    assert (call["chrom_a"], call["pos_a"], call["chrom_b"], call["strands"]) == ("chr2", 9, "chr10", "-+")
+
+
+def test_del_dup_get_default_strands():
+    assert normalize_raw(rec("1", 100, "<DEL>", {"SVTYPE": "DEL", "END": "900"}))["strands"] == "+-"
+    assert normalize_raw(rec("1", 100, "<DUP>", {"SVTYPE": "DUP", "END": "900"}))["strands"] == "-+"
+    assert normalize_raw(rec("1", 100, "<INS>", {"SVTYPE": "INS", "END": "101"}))["strands"] == ""
+
+
+def test_event_key_prefers_mateid_over_event():
+    a = rec("1", 100, "N]1:900]", {"SVTYPE": "BND", "MATEID": "b", "EVENT": "e1"}, vid="a")
+    c = rec("1", 110, "[1:910[N", {"SVTYPE": "BND", "MATEID": "d", "EVENT": "e1"}, vid="c")
+    assert event_key(a) != event_key(c)
+
+
+def test_event_key_svaba_fallback_only_for_svaba_ids():
+    assert event_key(rec("1", 100, "N[1:900[", {}, vid="12:1")) == event_key(rec("1", 900, "]1:100]N", {}, vid="12:2"))
+    assert event_key(rec("1", 100, "<DEL>", {}, vid="MantaDEL:1:0:1:0:0:0")) != \
+        event_key(rec("1", 100, "<DEL>", {}, vid="MantaDEL:1:0:1:0:0:1"))
+    assert event_key(rec("1", 100, "<DEL>", {}, vid=".")) != event_key(rec("1", 200, "<DEL>", {}, vid="."))
+    assert "id:." not in event_key(rec("1", 100, "<DEL>", {}, vid="."))
 ```
 
 - [ ] **Step 2: Run — expect failure**
@@ -560,6 +599,9 @@ TYPES = ("TRA", "INS", "INV", "DEL", "DUP", "BND")
 _BND_ALT = re.compile(r"([\[\]])([^\[\]:]+):(\d+)([\[\]])")
 _CT_STRANDS = {"3to5": "+-", "5to3": "-+", "3to3": "++", "5to5": "--"}
 _STRAND_TYPES = {"+-": "DEL", "-+": "DUP", "++": "INV", "--": "INV"}
+_DEFAULT_STRANDS = {"DEL": "+-", "DUP": "-+"}
+_SEX_MITO_RANK = {"X": 1, "Y": 2, "M": 3, "MT": 3}
+_SVABA_ID = re.compile(r"\d+:[12]$")
 
 
 def base_type(svtype):
@@ -602,12 +644,30 @@ def _flip(strands):
     return strands[::-1] if len(strands) == 2 else strands
 
 
-def order_breakpoints(call):
-    """Put the lexically smaller (chrom, pos) first so mates and runs line up."""
-    if (call["chrom_b"], call["pos_b"]) < (call["chrom_a"], call["pos_a"]):
+def chrom_key(chrom):
+    """Natural chromosome order (leading 'chr' ignored): 1..22, X, Y, M/MT, then others lexically."""
+    c = str(chrom)
+    if c.lower().startswith("chr"):
+        c = c[3:]
+    if c.isdigit():
+        return (0, int(c), "")
+    if c.upper() in _SEX_MITO_RANK:
+        return (_SEX_MITO_RANK[c.upper()], 0, "")
+    return (4, 0, c)
+
+
+def order_breakpoints(call, paired_fields=()):
+    """Put the breakpoint that comes first in natural (chrom, pos) order on side a.
+
+    Raw calls and merged bedpe calls both go through here so they line up.
+    Swapping sides also flips the strands and swaps each (field_a, field_b) in paired_fields.
+    """
+    if (chrom_key(call["chrom_b"]), call["pos_b"]) < (chrom_key(call["chrom_a"]), call["pos_a"]):
         call["chrom_a"], call["chrom_b"] = call["chrom_b"], call["chrom_a"]
         call["pos_a"], call["pos_b"] = call["pos_b"], call["pos_a"]
         call["strands"] = _flip(call["strands"])
+        for field_a, field_b in paired_fields:
+            call[field_a], call[field_b] = call[field_b], call[field_a]
     return call
 
 
@@ -629,6 +689,8 @@ def normalize_raw(rec):
             svtype = declared
         else:
             svtype = classify(rec["chrom"], chrom_b, strands)
+    if not strands:  # e.g. Manta <DEL>/<DUP> carry no strand info
+        strands = _DEFAULT_STRANDS.get(svtype, "")
     call = {
         "id": rec["id"],
         "chrom_a": rec["chrom"],
@@ -647,19 +709,22 @@ def normalize_raw(rec):
 def event_key(rec):
     """Key shared by the two mate records of one breakend event."""
     info = rec["info"]
-    if "EVENT" in info:
-        return "event:" + str(info["EVENT"])
+    # MATEID first: Manta gives both junctions of an inversion the same EVENT
     if "MATEID" in info:
         return "mate:" + "|".join(sorted([rec["id"], str(info["MATEID"])]))
-    if ":" in rec["id"]:  # SvABA ids look like 1234:1 / 1234:2
+    if "EVENT" in info:
+        return "event:" + str(info["EVENT"])
+    if _SVABA_ID.match(rec["id"]):  # SvABA mates: 1234:1 / 1234:2
         return "svaba:" + rec["id"].rsplit(":", 1)[0]
+    if rec["id"] == ".":  # no id: one event per record
+        return "pos:{}:{}:{}".format(rec["chrom"], rec["pos"], rec["alt"])
     return "id:" + rec["id"]
 ```
 
 - [ ] **Step 4: Run — expect pass**
 
 Run: `python3 -m pytest sv_compare/tests/test_svtype.py -q`
-Expected: `8 passed`
+Expected: `12 passed`
 
 - [ ] **Step 5: Commit**
 
@@ -696,11 +761,53 @@ def test_mates_collapse_to_one_event(tmp_path):
 
 
 def test_nearest_respects_window():
-    a = {"chrom_a": "1", "pos_a": 100, "chrom_b": "1", "pos_b": 900}
-    b = {"chrom_a": "1", "pos_a": 150, "chrom_b": "1", "pos_b": 880}
+    a = {"chrom_a": "1", "pos_a": 100, "chrom_b": "1", "pos_b": 900, "svtype": "DEL", "strands": "+-"}
+    b = {"chrom_a": "1", "pos_a": 150, "chrom_b": "1", "pos_b": 880, "svtype": "DEL", "strands": "+-"}
     index = build_index([b])
     assert nearest(index, a, 50) == (50, b)
     assert nearest(index, a, 49) is None
+
+
+def bp(pos_a, pos_b, svtype="DEL", strands="+-", chrom_a="1", chrom_b="1"):
+    return {"chrom_a": chrom_a, "pos_a": pos_a, "chrom_b": chrom_b, "pos_b": pos_b,
+            "svtype": svtype, "strands": strands}
+
+
+def test_nearest_requires_same_strands():
+    index = build_index([bp(100, 900, "INV", "--")])
+    assert nearest(index, bp(100, 900, "INV", "++"), 50) is None
+    assert nearest(index, bp(100, 900, "INV", ""), 50) is not None   # no strand info: type only
+
+
+def test_nearest_requires_same_type():
+    index = build_index([bp(100, 900, "DUP", "-+")])
+    assert nearest(index, bp(100, 900, "DEL", "+-"), 50) is None
+
+
+def test_manta_junctions_sharing_event_stay_separate(tmp_path):
+    path = write_vcf(tmp_path, "manta.vcf.gz", [
+        ("1", 1000, "MantaBND:5:0:1:0:0:0:0", "N]1:5000]", "PASS", "SVTYPE=BND;MATEID=MantaBND:5:0:1:0:0:0:1;EVENT=MantaBND:5:0:1:0:0:0"),
+        ("1", 5000, "MantaBND:5:0:1:0:0:0:1", "N]1:1000]", "PASS", "SVTYPE=BND;MATEID=MantaBND:5:0:1:0:0:0:0;EVENT=MantaBND:5:0:1:0:0:0"),
+        ("1", 1010, "MantaBND:5:0:2:0:0:0:0", "[1:5010[N", "PASS", "SVTYPE=BND;MATEID=MantaBND:5:0:2:0:0:0:1;EVENT=MantaBND:5:0:1:0:0:0"),
+        ("1", 5010, "MantaBND:5:0:2:0:0:0:1", "[1:1010[N", "PASS", "SVTYPE=BND;MATEID=MantaBND:5:0:2:0:0:0:0;EVENT=MantaBND:5:0:1:0:0:0"),
+    ])
+    assert sorted(c["strands"] for c in load_raw(path)) == ["++", "--"]
+
+
+def test_distinct_ids_are_not_collapsed(tmp_path):
+    path = write_vcf(tmp_path, "x.vcf.gz", [
+        ("1", 1000, "MantaDEL:1:0:1:0:0:0", "<DEL>", "PASS", "SVTYPE=DEL;END=2000"),
+        ("1", 3000, "MantaDEL:1:0:1:0:0:1", "<DEL>", "PASS", "SVTYPE=DEL;END=4000"),
+        ("2", 1000, ".", "<DEL>", "PASS", "SVTYPE=DEL;END=2000"),
+        ("2", 3000, ".", "<DEL>", "PASS", "SVTYPE=DEL;END=4000"),
+    ])
+    assert len(load_raw(path)) == 4
+
+
+def test_nearest_ties_go_to_first_listed_call():
+    first, second = bp(140, 900), bp(60, 900)        # both 40bp away; second sorts first by pos_a
+    index = build_index([first, second, bp(5000, 9000)])
+    assert nearest(index, bp(100, 900), 50) == (40, first)
 ```
 
 - [ ] **Step 2: Run — expect failure**
@@ -712,6 +819,7 @@ Expected: FAIL with `No module named 'sv_compare.raw_counts'`
 
 ```python
 """Load a caller's raw VCF as deduplicated breakpoints; count and index them."""
+from bisect import bisect_left, bisect_right
 from collections import Counter
 
 from .svtype import normalize_raw
@@ -735,28 +843,56 @@ def count_by_type(calls):
     return Counter((c["svtype"], c["passed"]) for c in calls)
 
 
-def build_index(calls):
-    """Bucket calls by chromosome pair for nearest-breakpoint lookups."""
+def chrom_pair(call):
+    return (call["chrom_a"], call["chrom_b"])
+
+
+def build_index(calls, key=chrom_pair):
+    """Bucket calls by key(call) for nearest-breakpoint lookups.
+
+    {key: (sorted pos_a list, [(input order, call)] in the same order)}; the input order
+    breaks distance ties in favour of the call listed first.
+    """
     index = {}
-    for c in calls:
-        index.setdefault((c["chrom_a"], c["chrom_b"]), []).append(c)
+    for i, c in enumerate(calls):
+        index.setdefault(key(c), []).append((c["pos_a"], i, c))
+    for k, entries in index.items():
+        entries.sort(key=lambda e: (e[0], e[1]))
+        index[k] = ([e[0] for e in entries], [(i, c) for _, i, c in entries])
     return index
 
 
-def nearest(index, call, window):
-    """Closest indexed call with both breakpoints within window: (distance, call) or None."""
-    best = None
-    for other in index.get((call["chrom_a"], call["chrom_b"]), []):
+def within(index, call, window, key=chrom_pair):
+    """Yield (distance, input order, other) for indexed calls with both breakpoints within window."""
+    positions, entries = index.get(key(call), ([], []))
+    lo = bisect_left(positions, call["pos_a"] - window)
+    hi = bisect_right(positions, call["pos_a"] + window)
+    for i, other in entries[lo:hi]:
         d = max(abs(other["pos_a"] - call["pos_a"]), abs(other["pos_b"] - call["pos_b"]))
-        if d <= window and (best is None or d < best[0]):
-            best = (d, other)
-    return best
+        if d <= window:
+            yield d, i, other
+
+
+def compatible(a, b):
+    """Same svtype, and same strands when both calls have strand info."""
+    if a["svtype"] != b["svtype"]:
+        return False
+    return not (a["strands"] and b["strands"]) or a["strands"] == b["strands"]
+
+
+def nearest(index, call, window, key=chrom_pair):
+    """Closest compatible indexed call with both breakpoints within window: (distance, call) or None."""
+    hits = [(d, i, other) for d, i, other in within(index, call, window, key) if compatible(other, call)]
+    if not hits:
+        return None
+    d, _, other = min(hits, key=lambda h: (h[0], h[1]))
+    return d, other
 ```
 
 - [ ] **Step 4: Run — expect pass**
 
 Run: `python3 -m pytest sv_compare/tests/test_raw_counts.py -q`
-Expected: `2 passed`
+Expected: `7 passed`
 
 - [ ] **Step 5: Commit**
 
@@ -771,7 +907,7 @@ git commit -m "sv_compare: load raw caller VCFs with mate dedup, counts and brea
 - Create: `sv_compare/bedpe.py`
 - Test: `sv_compare/tests/test_bedpe.py`
 
-Source file: `<outDir>/somatic/<pair>/combined_svs/<pair>.unfiltered.bedpe` — svtools bedpe columns (`#CHROM_A START_A END_A CHROM_B START_B END_B ID QUAL STRAND_A STRAND_B TYPE FILTER ... INFO_A INFO_B FORMAT TUMOR NORMAL TUMOR_ID NORMAL_ID`) followed by iAnnotateSV columns. `INFO_A` carries `Callers`, `NumCallersPass` and `<caller>_filters` from `mergesvvcf` + `filter-sv-vcf.py`. Breakpoint position = midpoint of START/END. The iAnnotateSV column names (`gene1 site1 gene2 site2 fusion`) are confirmed against real output in Task 17.
+Source file: `<outDir>/somatic/<pair>/combined_svs/<pair>.unfiltered.bedpe` — svtools bedpe columns (`#CHROM_A START_A END_A CHROM_B START_B END_B ID QUAL STRAND_A STRAND_B TYPE FILTER ... INFO_A INFO_B FORMAT TUMOR NORMAL TUMOR_ID NORMAL_ID`) followed by iAnnotateSV columns. `INFO_A` carries `Callers`, `NumCallersPass` and `<caller>_filters` from `mergesvvcf` + `filter-sv-vcf.py`. Breakpoint position = midpoint of START/END. The iAnnotateSV column names (`gene1 site1 gene2 site2 fusion`) are confirmed against real output in Task 17. Calls go through `order_breakpoints` (svtools writes karyotypic order); when sides swap, `gene1/site1` and `gene2/site2` swap with them.
 
 - [ ] **Step 1: Write the failing test `sv_compare/tests/test_bedpe.py`**
 
@@ -792,6 +928,23 @@ def test_read_bedpe_fields(tmp_path):
     assert calls[0]["callers"] == ("delly", "manta")
     assert calls[0]["gene1"] == "TP53"
     assert calls[1]["passed"] is False and calls[1]["filter"] == "minPassFilter"
+
+
+def test_read_bedpe_orders_breakpoints_naturally(tmp_path):
+    path = write_bedpe(tmp_path, "x.bedpe", [
+        bedpe_row("10", 5000, "2", 1000, "+-", "BND", gene1="GENEA", site1="Intron of GENEA(+)",
+                  gene2="GENEB", site2="Exon 1 of GENEB(-)"),
+    ])
+    c = read_bedpe(path)[0]
+    assert (c["chrom_a"], c["pos_a"], c["chrom_b"], c["pos_b"], c["strands"]) == ("2", 1000, "10", 5000, "-+")
+    assert (c["gene1"], c["site1"], c["gene2"], c["site2"]) == ("GENEB", "Exon 1 of GENEB(-)", "GENEA", "Intron of GENEA(+)")
+
+
+def test_read_bedpe_utf8(tmp_path):
+    bedpe = tmp_path / "u.bedpe"
+    bedpe.write_bytes(("#CHROM_A\tSTART_A\tEND_A\tCHROM_B\tSTART_B\tEND_B\tID\tSTRAND_A\tSTRAND_B\tTYPE\tFILTER\tgene1\n"
+                       "1\t99\t101\t1\t499\t501\tsv1\t+\t-\tDEL\tPASS\tG\u00e9NE\n").encode("utf-8"))
+    assert read_bedpe(str(bedpe))[0]["gene1"] == "G\u00e9NE"
 ```
 
 - [ ] **Step 2: Run — expect failure**
@@ -803,10 +956,12 @@ Expected: FAIL with `No module named 'sv_compare.bedpe'`
 
 ```python
 """Read Tempo's combined_svs/*.unfiltered.bedpe (svtools bedpe + merge INFO + iAnnotateSV)."""
-from .svtype import base_type, classify
+from .svtype import base_type, classify, order_breakpoints
 from .vcf import parse_info
 
 ANNOTATION_COLUMNS = ("gene1", "site1", "gene2", "site2", "fusion")
+# Swapped with the breakpoints so each side keeps its own annotation
+PAIRED_COLUMNS = (("gene1", "gene2"), ("site1", "site2"))
 
 
 def _mid(start, end):
@@ -814,9 +969,13 @@ def _mid(start, end):
 
 
 def read_bedpe(path):
-    """Return a list of merged-call dicts. Missing annotation columns become '.'."""
+    """Return a list of merged-call dicts. Missing annotation columns become '.'.
+
+    Breakpoints are put in natural chromosome order (svtools writes karyotypic order) so
+    merged calls line up with raw calls.
+    """
     calls, header = [], None
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         for line in fh:
             if line.startswith("##"):
                 continue
@@ -848,14 +1007,14 @@ def read_bedpe(path):
             }
             for col in ANNOTATION_COLUMNS:
                 call[col] = row.get(col, ".") or "."
-            calls.append(call)
+            calls.append(order_breakpoints(call, PAIRED_COLUMNS))
     return calls
 ```
 
 - [ ] **Step 4: Run — expect pass**
 
 Run: `python3 -m pytest sv_compare/tests/test_bedpe.py -q`
-Expected: `1 passed`
+Expected: `3 passed`
 
 - [ ] **Step 5: Commit**
 
@@ -870,7 +1029,7 @@ git commit -m "sv_compare: read merged calls from unfiltered.bedpe"
 - Create: `sv_compare/match.py`
 - Test: `sv_compare/tests/test_match.py`
 
-Rules: candidate pairs need equal svtype, chromosomes and strands, and both breakpoints within `window`; pairs are taken nearest-first, one-to-one. Changes on a shared call: `breakpoint_shift`, `callers` (caller set or `NumCallersPass`), `pass_status`, `filter`. At the filtered level, `explain_filter_flips` looks up each lost/gained PASS call in the other run's full merged set.
+Rules: candidate pairs need equal svtype, chromosomes and strands, and both breakpoints within `window`; pairs are taken nearest-first, one-to-one. Changes on a shared call: `breakpoint_shift`, `callers` (caller set or `NumCallersPass`), `pass_status`, `filter`. At the filtered level, `explain_filter_flips` looks up each lost/gained PASS call in the other run's full merged set; if the nearest compatible call there is itself PASS (matched one-to-one to a different call), the note is `matched to another PASS call`.
 
 - [ ] **Step 1: Write the failing test `sv_compare/tests/test_match.py`**
 
@@ -922,6 +1081,14 @@ def test_filter_flip_explained():
     new_all = [call(100, 900, filt="minPassFilter")]
     r = explain_filter_flips(match_calls(base_pass, [], 100), base_pass, new_all, 100)
     assert r[0]["filter_note"] == "new FILTER=minPassFilter"
+
+
+def test_filter_flip_when_other_run_call_already_matched():
+    base_pass = [call(100, 900), call(105, 900)]
+    new_all = [call(100, 900)]
+    r = explain_filter_flips(match_calls(base_pass, new_all, 100), base_pass, new_all, 100)
+    lost = [x for x in r if x["category"] == "lost"]
+    assert len(lost) == 1 and lost[0]["filter_note"] == "matched to another PASS call"
 ```
 
 - [ ] **Step 2: Run — expect failure**
@@ -933,14 +1100,11 @@ Expected: FAIL with `No module named 'sv_compare.match'`
 
 ```python
 """One-to-one matching of merged calls between a baseline run and a new run."""
+from .raw_counts import build_index, nearest, within
 
 
 def _bucket(call):
     return (call["svtype"], call["chrom_a"], call["chrom_b"], call["strands"])
-
-
-def _distance(a, b):
-    return max(abs(a["pos_a"] - b["pos_a"]), abs(a["pos_b"] - b["pos_b"]))
 
 
 def _changes(base, new, shift):
@@ -963,15 +1127,11 @@ def match_calls(base, new, window):
     breakpoints are within `window` bp. Returns one result dict per call:
     category is shared_unchanged, shared_changed, lost (base only) or gained (new only).
     """
-    buckets = {}
-    for j, b in enumerate(new):
-        buckets.setdefault(_bucket(b), []).append(j)
+    index = build_index(new, _bucket)
     candidates = []
     for i, a in enumerate(base):
-        for j in buckets.get(_bucket(a), []):
-            d = _distance(a, new[j])
-            if d <= window:
-                candidates.append((d, i, j))
+        for d, j, _ in within(index, a, window, _bucket):
+            candidates.append((d, i, j))
     candidates.sort()
     used_base, used_new, results = set(), set(), []
     for d, i, j in candidates:
@@ -993,27 +1153,28 @@ def match_calls(base, new, window):
     return results
 
 
-def find_best(call, pool, window):
-    """Closest compatible call in pool within window, or None."""
-    best = None
-    for other in pool:
-        if _bucket(other) != _bucket(call):
-            continue
-        d = _distance(call, other)
-        if d <= window and (best is None or d < best[0]):
-            best = (d, other)
-    return best[1] if best else None
+def find_best(call, pool_index, window):
+    """Closest compatible call within window, or None. pool_index: build_index(pool, _bucket)."""
+    hit = nearest(pool_index, call, window, _bucket)
+    return hit[1] if hit else None
+
+
+def _flip_note(other, run):
+    if other is None:
+        return "absent from {} merged calls".format(run)
+    if other["passed"]:  # it is in the PASS set, so it was matched one-to-one to a different call
+        return "matched to another PASS call"
+    return "{} FILTER={}".format(run, other["filter"])
 
 
 def explain_filter_flips(results, base_all, new_all, window):
     """For PASS-level results, note why a lost/gained call is absent from the other run's PASS set."""
+    base_index, new_index = build_index(base_all, _bucket), build_index(new_all, _bucket)
     for r in results:
         if r["category"] == "lost":
-            other = find_best(r["base"], new_all, window)
-            r["filter_note"] = "new FILTER=" + other["filter"] if other else "absent from new merged calls"
+            r["filter_note"] = _flip_note(find_best(r["base"], new_index, window), "new")
         elif r["category"] == "gained":
-            other = find_best(r["new"], base_all, window)
-            r["filter_note"] = "baseline FILTER=" + other["filter"] if other else "absent from baseline merged calls"
+            r["filter_note"] = _flip_note(find_best(r["new"], base_index, window), "baseline")
         else:
             r["filter_note"] = ""
     return results
@@ -1022,7 +1183,7 @@ def explain_filter_flips(results, base_all, new_all, window):
 - [ ] **Step 4: Run — expect pass**
 
 Run: `python3 -m pytest sv_compare/tests/test_match.py -q`
-Expected: `6 passed`
+Expected: `7 passed`
 
 - [ ] **Step 5: Commit**
 
@@ -1041,11 +1202,14 @@ git commit -m "sv_compare: one-to-one call matching and PASS-flip explanations"
 
 ```python
 from sv_compare.attribute import attribute
-from sv_compare.raw_counts import build_index
+from sv_compare.bedpe import read_bedpe
+from sv_compare.raw_counts import build_index, load_raw, nearest
+from sv_compare.tests.helpers import bedpe_row, write_bedpe, write_vcf
 
 
 def bp(pos_a, pos_b, passed=True):
-    return {"chrom_a": "1", "pos_a": pos_a, "chrom_b": "1", "pos_b": pos_b, "passed": passed}
+    return {"chrom_a": "1", "pos_a": pos_a, "chrom_b": "1", "pos_b": pos_b, "passed": passed,
+            "svtype": "DEL", "strands": "+-"}
 
 
 def test_labels_per_caller():
@@ -1075,6 +1239,25 @@ def test_caller_without_evidence_is_omitted():
     merged = bp(1000, 5000)
     raw = {"brass": build_index([bp(90000, 95000)])}
     assert attribute(merged, merged, raw, raw, 500) == []
+
+
+def test_caller_missing_from_one_run_is_skipped():
+    merged = bp(1000, 5000)
+    raw_base = {"delly": build_index([bp(1000, 5000)]), "brass": build_index([bp(1000, 5000)])}
+    raw_new = {"delly": build_index([bp(1000, 5000)])}
+    assert attribute(merged, merged, raw_base, raw_new, 500) == ["delly: unchanged"]
+
+
+def test_translocation_2_to_10_found_in_raw_calls(tmp_path):
+    vcf = write_vcf(tmp_path, "svaba.vcf.gz", [
+        ("2", 1000, "4:1", "N[10:5000[", "PASS", "SVTYPE=BND"),
+        ("10", 5000, "4:2", "]2:1000]N", "PASS", "SVTYPE=BND"),
+    ])
+    bedpe = write_bedpe(tmp_path, "x.bedpe", [bedpe_row("2", 1000, "10", 5000, "+-", "BND", callers="svaba")])
+    index = build_index(load_raw(vcf))
+    merged = read_bedpe(bedpe)[0]
+    assert nearest(index, merged, 500) is not None
+    assert attribute(merged, None, {"svaba": index}, {"svaba": build_index([])}, 500) == ["svaba: lost support"]
 ```
 
 - [ ] **Step 2: Run — expect failure**
@@ -1093,12 +1276,13 @@ def attribute(call_base, call_new, raw_base, raw_new, window):
     """Return labels like 'svaba: lost support'.
 
     raw_base / raw_new: {caller: index from raw_counts.build_index} for each run.
-    A caller with no raw call near the locus in either run is omitted.
+    A caller with no raw call near the locus in either run is omitted, and so is a caller
+    whose raw VCF exists in only one run (its absence says nothing about support).
     """
     labels = []
-    for caller in sorted(set(raw_base) | set(raw_new)):
-        hit_base = nearest(raw_base.get(caller, {}), call_base or call_new, window)
-        hit_new = nearest(raw_new.get(caller, {}), call_new or call_base, window)
+    for caller in sorted(set(raw_base) & set(raw_new)):
+        hit_base = nearest(raw_base[caller], call_base or call_new, window)
+        hit_new = nearest(raw_new[caller], call_new or call_base, window)
         if hit_base is None and hit_new is None:
             continue
         if hit_new is None:
@@ -1120,7 +1304,7 @@ def attribute(call_base, call_new, raw_base, raw_new, window):
 - [ ] **Step 4: Run — expect pass**
 
 Run: `python3 -m pytest sv_compare/tests/test_attribute.py -q`
-Expected: `3 passed`
+Expected: `5 passed`
 
 - [ ] **Step 5: Commit**
 
@@ -1432,6 +1616,17 @@ def test_deid_summary_drops_coordinates():
     assert "1:100" not in str(out)
     assert out["attribution_summary"] == [
         {"comparison": "c", "level": "merged", "category": "lost", "label": "svaba: lost support", "n": 1}]
+
+
+def test_deid_summary_buckets_breakpoint_shifts():
+    labels = ["delly: breakpoint shifted 5bp", "manta: breakpoint shifted 100bp",
+              "svaba: breakpoint shifted 240bp", "brass: lost support"]
+    match = {"sample": "T__N", "comparison": "c", "level": "merged", "category": "shared_changed",
+             "attribution": "; ".join(labels)}
+    out = deid_summary({}, [], [match], [], {"T__N": "S1"})
+    assert [r["label"] for r in out["attribution_summary"]] == [
+        "brass: lost support", "delly: breakpoint shifted <=10bp",
+        "manta: breakpoint shifted <=100bp", "svaba: breakpoint shifted >100bp"]
 ```
 
 - [ ] **Step 2: Run — expect failure**
@@ -1445,7 +1640,10 @@ Expected: FAIL with `No module named 'sv_compare.report'`
 """Write comparison tables (TSV), an HTML report, and a de-identified JSON summary."""
 import html
 import json
+import re
 from collections import Counter
+
+_SHIFT = re.compile(r"(.*: breakpoint shifted )(\d+)bp$")
 
 
 def fmt_call(call):
@@ -1509,15 +1707,24 @@ def gene_summary(gene_rows):
     return out
 
 
+def shift_bucket(label):
+    """'delly: breakpoint shifted 37bp' -> 'delly: breakpoint shifted <=100bp'; other labels unchanged."""
+    m = _SHIFT.match(label)
+    if not m:
+        return label
+    n = int(m.group(2))
+    return m.group(1) + ("<=10bp" if n <= 10 else "<=100bp" if n <= 100 else ">100bp")
+
+
 def deid_summary(meta, count_rows, match_rows, gene_rows, sample_labels):
-    """Aggregate-only summary: samples relabeled S1..Sn; no IDs, no coordinates."""
+    """Aggregate-only summary: samples relabeled S1..Sn; no IDs, no coordinates (exact shifts bucketed)."""
     relabeled_counts = [dict(r, sample=sample_labels[r["sample"]]) for r in count_rows]
     relabeled_matches = [dict(r, sample=sample_labels[r["sample"]]) for r in match_rows]
     attribution = []
     for r in match_rows:
         for label in (r["attribution"].split("; ") if r["attribution"] else []):
             attribution.append({"comparison": r["comparison"], "level": r["level"],
-                                "category": r["category"], "label": label})
+                                "category": r["category"], "label": shift_bucket(label)})
     genes = [dict(r, sample=sample_labels[r["sample"]]) for r in gene_rows]
     return {
         "meta": meta,
@@ -1536,7 +1743,7 @@ def write_json(path, data):
 - [ ] **Step 4: Run — expect pass**
 
 Run: `python3 -m pytest sv_compare/tests/test_report.py -q`
-Expected: `3 passed`
+Expected: `4 passed`
 
 - [ ] **Step 5: Commit**
 
@@ -1551,7 +1758,7 @@ git commit -m "sv_compare: TSV/HTML writers and de-identified summary"
 - Create: `sv_compare/cli.py`
 - Test: `sv_compare/tests/test_cli.py`
 
-The end-to-end test builds two synthetic runs where SvABA loses a DEL (so the merged ALK call drops to `minPassFilter`) and the TRA shifts 30 bp, then checks the TSVs and that no sample ID or coordinate appears in `summary_deid.json`.
+The end-to-end test builds two synthetic runs where SvABA loses a DEL (so the merged ALK call drops to `minPassFilter`) and the TRA shifts 30 bp, then checks the TSVs and that no sample ID or coordinate appears in `summary_deid.json`. Attribution uses only callers with a raw VCF in both runs; callers missing in some runs are listed (caller and run label only) on stdout as `callers missing in some runs: ...` and in `meta.callers_missing`.
 
 - [ ] **Step 1: Write the failing test `sv_compare/tests/test_cli.py`**
 
@@ -1559,13 +1766,16 @@ The end-to-end test builds two synthetic runs where SvABA loses a DEL (so the me
 import json
 import os
 
-from sv_compare.cli import main
+import pytest
+
+import sv_compare.cli
+from sv_compare.cli import main, sample_labels
 from sv_compare.tests.helpers import bedpe_row, write_bedpe, write_vcf
 
 PAIR = "TUMORSECRET1__NORMALSECRET1"
 
 
-def make_run(root, label, svaba_has_del, delly_tra_pos):
+def make_run(root, label, svaba_has_del, delly_tra_pos, with_svaba=True):
     out = os.path.join(str(root), label)
     base = os.path.join(out, "somatic", PAIR)
     write_vcf(base, "delly/{}.delly.vcf.gz".format(PAIR), [
@@ -1579,7 +1789,8 @@ def make_run(root, label, svaba_has_del, delly_tra_pos):
              ("17", 7570000, "9:2", "]2:{}]N".format(delly_tra_pos), "PASS", "SVTYPE=BND")]
     if svaba_has_del:
         svaba.append(("1", 1000, "8:1", "N[1:5000[", "PASS", "SVTYPE=BND"))
-    write_vcf(base, "svaba/{}.reheader.svaba.somatic.sv.vcf.gz".format(PAIR), svaba)
+    if with_svaba:
+        write_vcf(base, "svaba/{}.reheader.svaba.somatic.sv.vcf.gz".format(PAIR), svaba)
     rows = [bedpe_row("2", delly_tra_pos, "17", 7570000, "+-", "BND", callers="delly,svaba",
                       gene2="TP53", site2="Intron of TP53(-)", tumor="TUMORSECRET1", normal="NORMALSECRET1", sv_id="t1")]
     if svaba_has_del:
@@ -1619,6 +1830,8 @@ def test_end_to_end(tmp_path):
         assert secret not in summary_text
     summary = json.loads(summary_text)
     assert summary["meta"]["n_pairs_compared"] == 1
+    assert (summary["meta"]["oncokb_file"], summary["meta"]["n_genes"], summary["meta"]["n_impact"]) == ("oncokb.tsv", 2, 2)
+    assert summary["meta"]["callers_missing"] == []
     assert {r["sample"] for r in summary["counts"]} == {"S1"}
     assert any(g["gene"] == "ALK" and g["category"] == "lost" for g in summary["genes"])
 
@@ -1633,6 +1846,57 @@ def test_incomplete_pair_is_skipped(tmp_path):
     oncokb.write_text("Hugo Symbol\tMSK-IMPACT\nALK\tYes\n")
     main(["--runs", str(runs), "--oncokb", str(oncokb), "--outdir", str(tmp_path / "out")])
     assert json.loads((tmp_path / "out" / "summary_deid.json").read_text())["meta"]["n_pairs_skipped"] == 1
+
+
+def test_sample_labels_do_not_follow_pairing_order():
+    pairs = ["A__N", "B__N", "C__N", "D__N"]
+    labels = sample_labels(pairs)
+    assert sorted(labels.values()) == ["S1", "S2", "S3", "S4"]
+    assert sample_labels(list(reversed(pairs))) == labels
+
+
+def test_caller_missing_in_one_run_is_reported_and_not_attributed(tmp_path, capsys):
+    pairing = tmp_path / "pairing.tsv"
+    pairing.write_text("NORMAL_ID\tTUMOR_ID\nNORMALSECRET1\tTUMORSECRET1\n")
+    r0 = make_run(tmp_path, "R0", svaba_has_del=True, delly_tra_pos=20000)
+    r1 = make_run(tmp_path, "R1", svaba_has_del=False, delly_tra_pos=20030, with_svaba=False)
+    runs = tmp_path / "runs.tsv"
+    runs.write_text("run\toutDir\tpairing\nR0\t{}\t{}\nR1\t{}\t{}\n".format(r0, pairing, r1, pairing))
+    oncokb = tmp_path / "oncokb.tsv"
+    oncokb.write_text("Hugo Symbol\tMSK-IMPACT\nALK\tYes\n")
+    outdir = tmp_path / "out"
+    main(["--runs", str(runs), "--oncokb", str(oncokb), "--outdir", str(outdir)])
+    out = capsys.readouterr().out
+    assert "callers missing in some runs: svaba(R1)" in out
+    for secret in ("TUMORSECRET1", "NORMALSECRET1"):
+        assert secret not in out
+    assert "svaba:" not in (outdir / "matches.tsv").read_text()
+    summary = json.loads((outdir / "summary_deid.json").read_text())
+    assert summary["meta"]["callers_missing"] == ["svaba(R1)"]
+
+
+def test_attribution_computed_once_per_call_pair(tmp_path, monkeypatch):
+    pairing = tmp_path / "pairing.tsv"
+    pairing.write_text("NORMAL_ID\tTUMOR_ID\nNORMALSECRET1\tTUMORSECRET1\n")
+    r0 = make_run(tmp_path, "R0", svaba_has_del=True, delly_tra_pos=20000)
+    r1 = make_run(tmp_path, "R1", svaba_has_del=False, delly_tra_pos=20030)
+    runs = tmp_path / "runs.tsv"
+    runs.write_text("run\toutDir\tpairing\nR0\t{}\t{}\nR1\t{}\t{}\n".format(r0, pairing, r1, pairing))
+    oncokb = tmp_path / "oncokb.tsv"
+    oncokb.write_text("Hugo Symbol\tMSK-IMPACT\nALK\tYes\n")
+    calls = []
+    real = sv_compare.cli.attribute
+    monkeypatch.setattr(sv_compare.cli, "attribute", lambda *a: calls.append(a) or real(*a))
+    main(["--runs", str(runs), "--oncokb", str(oncokb), "--outdir", str(tmp_path / "out")])
+    # merged: TRA and DEL shared_changed; filtered: TRA reused, DEL lost (new pair) -> 3, not 4
+    assert len(calls) == 3
+
+
+def test_unknown_baseline_is_an_argument_error(tmp_path):
+    runs = tmp_path / "runs.tsv"
+    runs.write_text("run\toutDir\tpairing\nR0\tx\ty\n")
+    with pytest.raises(SystemExit):
+        main(["--runs", str(runs), "--baseline", "R9", "--oncokb", "o.tsv", "--outdir", str(tmp_path / "out")])
 ```
 
 - [ ] **Step 2: Run — expect failure**
@@ -1649,6 +1913,7 @@ Example:
   python3 -m sv_compare.cli --runs runs.tsv --oncokb cancerGeneList.tsv --label wgs --outdir out/wgs
 """
 import argparse
+import hashlib
 import os
 import sys
 
@@ -1680,7 +1945,10 @@ def parse_args(argv):
                         "breakpoint can come from a different caller")
     p.add_argument("--label", default="sv_compare", help="label used in report titles, e.g. wgs")
     p.add_argument("--outdir", required=True)
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.baseline and args.baseline not in [r["run"] for r in read_runs(args.runs)]:
+        p.error("--baseline {} is not a run in {}".format(args.baseline, args.runs))
+    return args
 
 
 def load_run(out_dir, pair):
@@ -1716,7 +1984,15 @@ def result_row(pair, comparison, level, r):
     }
 
 
+def missing_callers(loaded):
+    """{(caller, run)} for callers with a raw VCF in some runs of this pair but not in `run`."""
+    raw_by_run = {run_label: set(raw) for run_label, (_, raw) in loaded.items()}
+    all_callers = set().union(*raw_by_run.values())
+    return {(caller, run_label) for run_label, have in raw_by_run.items() for caller in all_callers - have}
+
+
 def compare_pair(pair, runs, baseline, genes, window, raw_window):
+    """Return (count rows, match rows, gene rows, {(caller, run)} of callers missing in a run)."""
     loaded = {run["run"]: load_run(run["outDir"], pair) for run in runs}
     counts, matches, gene_out = [], [], []
     for run_label, (calls, raw) in loaded.items():
@@ -1732,10 +2008,16 @@ def compare_pair(pair, runs, baseline, genes, window, raw_window):
         filtered = explain_filter_flips(
             match_calls([c for c in base_calls if c["passed"]], [c for c in new_calls if c["passed"]], window),
             base_calls, new_calls, window)
+        # attribution depends only on the (base call, new call) pair, so the filtered level
+        # reuses what the merged level computed (keyed by object identity: same call dicts)
+        attributed = {}
         for level, results in (("merged", merged), ("filtered", filtered)):
             for r in results:
                 if r["category"] != "shared_unchanged":
-                    r["attribution"] = attribute(r["base"], r["new"], base_index, new_index, raw_window)
+                    key = (id(r["base"]), id(r["new"]))
+                    if key not in attributed:
+                        attributed[key] = attribute(r["base"], r["new"], base_index, new_index, raw_window)
+                    r["attribution"] = attributed[key]
                 row = result_row(pair, comparison, level, r)
                 matches.append(row)
             for g in gene_rows(results, genes):
@@ -1743,7 +2025,13 @@ def compare_pair(pair, runs, baseline, genes, window, raw_window):
                 row.update({"gene": g["gene"], "impact": g["impact"], "category": g["category"],
                             "effect_base": g["effect_base"], "effect_new": g["effect_new"]})
                 gene_out.append(row)
-    return counts, matches, gene_out
+    return counts, matches, gene_out, missing_callers(loaded)
+
+
+def sample_labels(pairs):
+    """{pair: 'S1'..'Sn'} in sha256 order of the pair name, so labels do not follow the pairing file."""
+    ordered = sorted(pairs, key=lambda p: hashlib.sha256(p.encode("utf-8")).hexdigest())
+    return {p: "S{}".format(i + 1) for i, p in enumerate(ordered)}
 
 
 def main(argv=None):
@@ -1758,12 +2046,15 @@ def main(argv=None):
     if not os.path.isdir(args.outdir):
         os.makedirs(args.outdir)
 
-    counts, matches, gene_out = [], [], []
+    counts, matches, gene_out, missing = [], [], [], set()
     for pair in complete:
-        c, m, g = compare_pair(pair, runs, baseline, genes, args.window, args.raw_window)
+        c, m, g, mc = compare_pair(pair, runs, baseline, genes, args.window, args.raw_window)
         counts += c
         matches += m
         gene_out += g
+        missing |= mc
+    # caller names and run labels only; such callers are left out of attribution
+    callers_missing = ["{}({})".format(caller, run) for caller, run in sorted(missing)]
 
     out = lambda name: os.path.join(args.outdir, name)
     write_tsv(out("counts.tsv"), counts, COUNT_FIELDS)
@@ -1786,14 +2077,18 @@ def main(argv=None):
         ("Cancer-gene events", [g for g in gene_out if g["category"] != "shared_unchanged"], GENE_FIELDS),
     ])
 
-    labels = {p: "S{}".format(i + 1) for i, p in enumerate(complete)}
+    labels = sample_labels(complete)
     meta = {"label": args.label, "baseline": baseline, "runs": [r["run"] for r in runs],
             "window": args.window, "raw_window": args.raw_window,
-            "n_pairs_compared": len(complete), "n_pairs_skipped": len(skipped)}
+            "n_pairs_compared": len(complete), "n_pairs_skipped": len(skipped),
+            "callers_missing": callers_missing, "oncokb_file": os.path.basename(args.oncokb),
+            "n_genes": len(genes), "n_impact": sum(1 for g in genes.values() if g)}
     write_json(out("summary_deid.json"), deid_summary(meta, counts, matches, gene_out, labels))
 
     # stdout carries aggregates only (no sample IDs or coordinates)
     print("pairs compared: {}  skipped: {}".format(len(complete), len(skipped)))
+    if callers_missing:
+        print("callers missing in some runs: " + ", ".join(callers_missing))
     for row in match_totals:
         print("{comparison}\t{level}\t{category}\t{n}".format(**row))
     return 0
@@ -1806,7 +2101,7 @@ if __name__ == "__main__":
 - [ ] **Step 4: Run the full suite — expect pass**
 
 Run: `python3 -m pytest sv_compare/tests -q`
-Expected: `34 passed`
+Expected: `54 passed`
 
 - [ ] **Step 5: Commit**
 
@@ -1823,7 +2118,7 @@ git commit -m "sv_compare: command line entry point and end-to-end test"
 - Create: `sv_compare/iris/render.sh` (executable)
 - Create: `sv_compare/iris/trace_summary.sh`, `sv_compare/iris/outputs_summary.sh` (executable), `sv_compare/iris/stable_callers.py`
 
-Each run writes its own `trace-<run>.txt`, `report-<run>.html` and `timeline-<run>.html` in the launch directory, so runs never overwrite each other's trace. Templates contain only paths built from `WORKROOT`, assay (`wgs`/`wes`) and run (`r0`/`r1`/`r2`) — no sample IDs. Input TSVs are expected at `WORKROOT/inputs/<assay>_bamMapping.tsv` and `WORKROOT/inputs/<assay>_pairing.tsv`. R1/R2 read R0's session ID from `.nextflow/history` (run name `r0-<assay>`) to resume from it.
+Each run writes its own `trace-<run>.txt`, `report-<run>.html` and `timeline-<run>.html` in the launch directory, so runs never overwrite each other's trace. Templates contain only paths built from `WORKROOT`, assay (`wgs`/`wes`) and run (`r0`/`r1`/`r2`) — no sample IDs. Input TSVs are expected at `WORKROOT/inputs/<assay>_bamMapping.tsv` and `WORKROOT/inputs/<assay>_pairing.tsv`. Each launch gets a unique run name `<run>-<assay>-<timestamp>`. From `.nextflow/history`, a resubmitted run resumes its own latest session (retry); a first R1/R2 attempt resumes the latest successful (`OK`) R0 session; a first R0 attempt starts fresh. R1 and R2 must not run concurrently in one launch directory.
 
 - [ ] **Step 1: Create `sv_compare/iris/run_tempo.sh.template`**
 
@@ -1846,17 +2141,25 @@ for f in trace-__RUN__.txt report-__RUN__.html timeline-__RUN__.html; do
   if [ -e "$f" ]; then mv "$f" "$f.$(date +%Y%m%d%H%M%S)"; fi
 done
 
-RESUME=""
-if [ "__RUN__" != "r0" ]; then
-  # .nextflow/history is tab-separated: timestamp, duration, run name, status, revision, session id, command
-  SID=$(awk -F'\t' '$3 == "r0-__ASSAY__" {print $6}' .nextflow/history | tail -1)
-  if [ -z "$SID" ]; then echo "no r0-__ASSAY__ session in .nextflow/history" >&2; exit 1; fi
-  RESUME="-resume $SID"
+# r1 and r2 must not run concurrently in one launch directory: both would resume the same r0
+# session (Nextflow locks a session's cache) and append to the same .nextflow/history.
+# .nextflow/history is tab-separated: timestamp, duration, run name, status, revision, session id, command
+history_sid() {  # $1: awk condition; prints the session id of the last matching line (none if no history)
+  if [ -f .nextflow/history ]; then awk -F'\t' "$1 {sid=\$6} END {print sid}" .nextflow/history; fi
+}
+# A retry of this run resumes its own latest session; a first r1/r2 attempt resumes the latest
+# successful r0 session; a first r0 attempt starts fresh.
+SID=$(history_sid '$3 ~ "^__RUN__-__ASSAY__-"')
+if [ -z "$SID" ] && [ "__RUN__" != "r0" ]; then
+  SID=$(history_sid '$3 ~ "^r0-__ASSAY__-" && $4 == "OK"')
+  if [ -z "$SID" ]; then echo "no successful r0-__ASSAY__ session in .nextflow/history" >&2; exit 1; fi
 fi
+RESUME=""
+if [ -n "$SID" ]; then RESUME="-resume $SID"; fi
 
 nextflow run __WORKROOT__/code/__RUN__/dsl2.nf \
   -profile iris \
-  -name __RUN__-__ASSAY__ \
+  -name __RUN__-__ASSAY__-$(date +%Y%m%d%H%M%S) \
   --assayType __ASSAYTYPE__ \
   --workflows sv \
   --bamMapping __WORKROOT__/inputs/__ASSAY___bamMapping.tsv \
@@ -1897,11 +2200,13 @@ python3 -m sv_compare.cli \
 set -euo pipefail
 template=$1; out=$2; workroot=$3; assay=$4; run=${5:-}; nxf_setup=${6:-true}
 case "$assay" in wgs) assaytype=genome ;; wes) assaytype=exome ;; *) echo "assay must be wgs or wes" >&2; exit 1 ;; esac
-sed -e "s#__WORKROOT__#${workroot}#g" \
-    -e "s#__ASSAYTYPE__#${assaytype}#g" \
-    -e "s#__ASSAY__#${assay}#g" \
-    -e "s#__RUN__#${run}#g" \
-    -e "s#__NXF_SETUP__#${nxf_setup}#g" \
+# escape characters special in a sed replacement with '#' delimiter (e.g. '&&' in NXF_SETUP)
+esc() { printf '%s' "$1" | sed 's/[&#\\]/\\&/g'; }
+sed -e "s#__WORKROOT__#$(esc "$workroot")#g" \
+    -e "s#__ASSAYTYPE__#$(esc "$assaytype")#g" \
+    -e "s#__ASSAY__#$(esc "$assay")#g" \
+    -e "s#__RUN__#$(esc "$run")#g" \
+    -e "s#__NXF_SETUP__#$(esc "$nxf_setup")#g" \
     "$template" > "$out"
 echo "wrote $out"
 ```
@@ -1918,30 +2223,40 @@ for r in r0 r1 r2; do
   f=trace-$r.txt
   if [ ! -f "$f" ]; then echo "== $r: no $f"; continue; fi
   echo "== $r"
-  awk -F'\t' 'NR==1{for(i=1;i<=NF;i++)h[$i]=i; next}
+  # a header without process/status columns fails the pipeline (pipefail) instead of printing blanks
+  awk -F'\t' 'NR==1{for(i=1;i<=NF;i++)h[$i]=i
+                    if(!("process" in h) || !("status" in h)){print FILENAME ": no process/status column in header" > "/dev/stderr"; exit 1}
+                    next}
               {p=$h["process"]; sub(/.*:/, "", p); print p, $h["status"]}' "$f" | sort | uniq -c
 done
 ```
 
-- [ ] **Step 5: Create `sv_compare/iris/outputs_summary.sh`** (output file patterns with pair names replaced by `<pair>`, plus iAnnotateSV column names)
+- [ ] **Step 5: Create `sv_compare/iris/outputs_summary.sh`** (file-name suffixes per caller folder with the sample-derived part of each name replaced by `<name>`, or `<name>_<TYPE>` for Delly per-type files, plus iAnnotateSV column names)
 
 ```bash
 #!/bin/bash
-# File-name patterns per SV caller folder with pair names replaced by <pair>, plus the
-# columns after NORMAL_ID in one unfiltered.bedpe (the iAnnotateSV columns).
+# File-name suffixes per SV caller folder, plus the columns after NORMAL_ID in one
+# unfiltered.bedpe (the iAnnotateSV columns). Only the caller folder and the part of each
+# basename after its first '.' are printed; the part before it (sample-derived: pair name,
+# or <tumor>_vs_<normal> for BRASS) becomes <name>, or <name>_<TYPE> for Delly's per-type files.
 # Usage: outputs_summary.sh <results/<run>/<assay> dir>
 set -euo pipefail
 cd "$1/somatic"
 for c in delly manta svaba brass combined_svs; do
   echo "== $c"
   find . -path "./*/$c/*" \( -name '*.vcf.gz' -o -name '*.bedpe' \) | while read -r f; do
-    pair=$(echo "$f" | cut -d/ -f2)
-    echo "${f#./$pair/}" | sed "s#${pair}#<pair>#g"
+    base=${f##*/}
+    stem=${base%%.*}
+    name="<name>"
+    if [[ $stem =~ _(DEL|DUP|INV|BND|INS)$ ]]; then name="<name>_${BASH_REMATCH[1]}"; fi
+    echo "$c/$name${base#"$stem"}"
   done | sort | uniq -c
 done
 echo "== unfiltered.bedpe columns after NORMAL_ID"
-f=$(find . -name '*.unfiltered.bedpe' | head -1)
-grep -v '^##' "$f" | head -1 | tr '\t' '\n' | awk 'seen{print} $0=="NORMAL_ID"{seen=1}'
+# -print -quit and awk 'exit' instead of `| head -1`, which can SIGPIPE the writer under pipefail
+f=$(find . -name '*.unfiltered.bedpe' -print -quit)
+if [ -z "$f" ]; then echo "no unfiltered.bedpe found"; exit 0; fi
+awk '!/^##/{print; exit}' "$f" | tr '\t' '\n' | awk 'seen{print} $0=="NORMAL_ID"{seen=1}'
 ```
 
 - [ ] **Step 6: Create `sv_compare/iris/stable_callers.py`** (Manta/BRASS totals per run from the de-identified summary)
@@ -1969,27 +2284,29 @@ print("gene summary rows:", len(summary["genes"]))
 
 ```bash
 chmod +x sv_compare/iris/*.sh
-T=$SCRATCH/fake && mkdir -p $T/launch $T/res/somatic/TA__NB/delly $T/res/somatic/TA__NB/combined_svs
+T=$SCRATCH/fake && mkdir -p $T/launch $T/res/somatic/TA__NB/delly $T/res/somatic/TA__NB/brass $T/res/somatic/TA__NB/combined_svs
 printf 'task_id\tprocess\tstatus\n1\tsv_wf:SomaticDellyCall\tCOMPLETED\n2\tSomaticRunManta\tCACHED\n' > $T/launch/trace-r0.txt
-touch $T/res/somatic/TA__NB/delly/TA__NB.delly.vcf.gz $T/res/somatic/TA__NB/delly/TA__NB_DEL.delly.vcf.gz
+touch $T/res/somatic/TA__NB/delly/TA__NB.delly.vcf.gz $T/res/somatic/TA__NB/delly/TA__NB_DEL.delly.vcf.gz $T/res/somatic/TA__NB/brass/TA_vs_NB.annot.vcf.gz
 printf '##x\n#CHROM_A\tNORMAL_ID\tgene1\tsite1\n' > $T/res/somatic/TA__NB/combined_svs/TA__NB.unfiltered.bedpe
 sv_compare/iris/trace_summary.sh $T/launch
 sv_compare/iris/outputs_summary.sh $T/res
+sv_compare/iris/outputs_summary.sh $T/res | grep -c 'TA\|NB' || true
 echo '{"counts":[{"level":"raw","caller":"manta","run":"R0","n":3},{"level":"raw","caller":"manta","run":"R1","n":3}],"genes":[]}' > $T/s.json
 python3 sv_compare/iris/stable_callers.py $T/s.json
 ```
 
-Expected: `1 SomaticDellyCall COMPLETED`, `1 SomaticRunManta CACHED`, `== r1: no trace-r1.txt`; `delly/<pair>.delly.vcf.gz` and `delly/<pair>_DEL.delly.vcf.gz`; columns `gene1`, `site1`; `manta R0 3`, `manta R1 3`.
+Expected: `1 SomaticDellyCall COMPLETED`, `1 SomaticRunManta CACHED`, `== r1: no trace-r1.txt`; `delly/<name>.delly.vcf.gz`, `delly/<name>_DEL.delly.vcf.gz`, `brass/<name>.annot.vcf.gz` and `combined_svs/<name>.unfiltered.bedpe`; columns `gene1`, `site1`; `0` (no sample-derived text printed); `manta R0 3`, `manta R1 3`.
 
 - [ ] **Step 8: Render one script and syntax-check it**
 
 ```bash
 chmod +x sv_compare/iris/render.sh
-sv_compare/iris/render.sh sv_compare/iris/run_tempo.sh.template $SCRATCH/render_check.sh /data1/core005/noronhaa/svup wgs r1 "module load nextflow"
-grep -n "r0-wgs\|assayType\|wgs_bamMapping\|with-trace" $SCRATCH/render_check.sh && bash -n $SCRATCH/render_check.sh && echo syntax-ok
+sv_compare/iris/render.sh sv_compare/iris/run_tempo.sh.template $SCRATCH/render_check.sh /data1/core005/noronhaa/svup wgs r1 "module load java && export A=1"
+grep -Fx 'module load java && export A=1' $SCRATCH/render_check.sh
+grep -n "r0-wgs\|r1-wgs\|assayType\|wgs_bamMapping\|with-trace" $SCRATCH/render_check.sh && bash -n $SCRATCH/render_check.sh && echo syntax-ok
 ```
 
-Expected: the grep lines (`r0-wgs` session lookup, `--assayType genome`, `inputs/wgs_bamMapping.tsv`, `-with-trace trace-r1.txt`) and `syntax-ok`.
+Expected: `module load java && export A=1` exactly as given (sed-special `&` escaped by render.sh), then the grep lines (`r1-wgs-` retry and `r0-wgs-` session lookups, `-name r1-wgs-$(date ...)`, `--assayType genome`, `inputs/wgs_bamMapping.tsv`, `-with-trace trace-r1.txt`) and `syntax-ok`.
 
 - [ ] **Step 9: Commit and ask the user to push**
 
@@ -2036,7 +2353,7 @@ Expected: four lines with commit hashes matching the pushed branches.
 hpcgate run 'cd WORKROOT/code/sv-compare && python3 -m pytest sv_compare/tests -q 2>&1 | tail -3 || python3 -c "import sv_compare.cli; print(\"import ok\")"'
 ```
 
-Expected: `34 passed`, or `import ok` if pytest is not installed on Iris.
+Expected: `54 passed`, or `import ok` if pytest is not installed on Iris.
 
 - [ ] **Step 4: Get the OncoKB gene list onto Iris**
 
@@ -2113,7 +2430,7 @@ Expected:
 hpcgate run 'bash WORKROOT/code/sv-compare/sv_compare/iris/outputs_summary.sh WORKROOT/results/r0/wgs'
 ```
 
-Expected: delly shows `delly/<pair>.delly.vcf.gz` (the concatenated file) plus per-type files; svaba shows `.reheader.svaba.somatic.sv.vcf.gz`; brass shows its VCF name(s); the last block lists iAnnotateSV column names including `gene1 site1 gene2 site2 fusion`. If any pattern or column name differs from `RAW_PATTERNS` in `sv_compare/discover.py` or `ANNOTATION_COLUMNS` in `sv_compare/bedpe.py`, update them locally (and the matching test), rerun the tests, commit, have the user push, and `git -C WORKROOT/code/sv-compare pull` via `hpcgate run`.
+Expected: delly shows `delly/<name>.delly.vcf.gz` (the concatenated file) plus per-type files (`delly/<name>_DEL.delly.vcf.gz`, ...); svaba shows `svaba/<name>.reheader.svaba.somatic.sv.vcf.gz`; brass shows its VCF name(s) as `brass/<name>.<suffix>`; if no unfiltered.bedpe exists yet the last block says `no unfiltered.bedpe found`; the last block lists iAnnotateSV column names including `gene1 site1 gene2 site2 fusion`. If any pattern or column name differs from `RAW_PATTERNS` in `sv_compare/discover.py` or `ANNOTATION_COLUMNS` in `sv_compare/bedpe.py`, update them locally (and the matching test), rerun the tests, commit, have the user push, and `git -C WORKROOT/code/sv-compare pull` via `hpcgate run`.
 
 - [ ] **Step 6: Delly 2.8.2 checks deferred from the smoke test** (counts only)
 
