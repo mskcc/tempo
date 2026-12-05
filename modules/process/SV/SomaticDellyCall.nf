@@ -25,8 +25,8 @@ process SomaticDellyCall {
   if [ -z "\$delly_samples" ] ; then
     # Delly >= 2.x writes a BCF without sample columns when it finds no ${svType} calls,
     # and delly filter rejects it. Emit an empty VCF that keeps both sample columns instead.
-    bcftools view -h ${idTumor}__${idNormal}_${svType}.bcf | \\
-      sed -E '\$ s/(\\tFORMAT)?\$/\\tFORMAT\\t${idTumor}\\t${idNormal}/' | \\
+    bcftools view -h ${idTumor}__${idNormal}_${svType}.bcf > delly_header.vcf
+    sed -E '\$ s/(\\tFORMAT)?\$/\\tFORMAT\\t${idTumor}\\t${idNormal}/' delly_header.vcf | \\
       bgzip -c > ${idTumor}__${idNormal}_${svType}.delly.vcf.gz
   else
     echo "${idTumor}\ttumor\n${idNormal}\tcontrol" > samples.tsv

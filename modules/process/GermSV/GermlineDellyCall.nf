@@ -25,8 +25,8 @@ process GermlineDellyCall {
   if [ -z "\$delly_samples" ] ; then
     # Delly >= 2.x writes a BCF without sample columns when it finds no ${svType} calls,
     # and delly filter rejects it. Emit an empty VCF that keeps the sample column instead.
-    bcftools view -h ${idNormal}_${svType}.bcf | \\
-      sed -E '\$ s/(\\tFORMAT)?\$/\\tFORMAT\\t${idNormal}/' | \\
+    bcftools view -h ${idNormal}_${svType}.bcf > delly_header.vcf
+    sed -E '\$ s/(\\tFORMAT)?\$/\\tFORMAT\\t${idNormal}/' delly_header.vcf | \\
       bgzip -c > ${idNormal}_${svType}.delly.vcf.gz
   else
     delly filter \
