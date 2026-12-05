@@ -581,6 +581,11 @@ def test_event_key_svaba_fallback_only_for_svaba_ids():
         event_key(rec("1", 100, "<DEL>", {}, vid="MantaDEL:1:0:1:0:0:1"))
     assert event_key(rec("1", 100, "<DEL>", {}, vid=".")) != event_key(rec("1", 200, "<DEL>", {}, vid="."))
     assert "id:." not in event_key(rec("1", 100, "<DEL>", {}, vid="."))
+
+
+def test_type_classified_after_ordering():
+    call = normalize_raw(rec("1", 5000, "]1:1000]N", {"SVTYPE": "BND"}, vid="r2"))
+    assert (call["pos_a"], call["pos_b"], call["strands"], call["svtype"]) == (1000, 5000, "+-", "DEL")
 ```
 
 - [ ] **Step 2: Run — expect failure**
@@ -678,32 +683,33 @@ def normalize_raw(rec):
     declared = base_type(declared_raw)
     tandem_repeat = ":TR" in str(declared_raw) or ":TR" in rec["alt"]
     partner = bnd_partner(rec["alt"])
+    known = ""  # declared type we keep as is; otherwise classified from the ordered breakpoints
     if declared in ("BND", "TRA", "") and partner:
         chrom_b, pos_b, strands = partner
-        svtype = classify(rec["chrom"], chrom_b, strands)
     else:
         chrom_b = info.get("CHR2", rec["chrom"])
         pos_b = int(info.get("POS2", info.get("END", rec["pos"])))
         strands = strands_from_info(info)
         if declared in ("DEL", "DUP", "INV", "INS") and chrom_b == rec["chrom"]:
-            svtype = declared
-        else:
-            svtype = classify(rec["chrom"], chrom_b, strands)
-    if not strands:  # e.g. Manta <DEL>/<DUP> carry no strand info
-        strands = _DEFAULT_STRANDS.get(svtype, "")
-    call = {
+            known = declared
+    call = order_breakpoints({
         "id": rec["id"],
         "chrom_a": rec["chrom"],
         "pos_a": rec["pos"],
         "chrom_b": chrom_b,
         "pos_b": pos_b,
         "strands": strands,
-        "svtype": svtype,
+        "svtype": known,
         "tr": tandem_repeat,
         "passed": rec["filter"] in ("PASS", "."),
         "event": event_key(rec),
-    }
-    return order_breakpoints(call)
+    })
+    # classify after ordering: a second mate (e.g. 1:5000 ]1:1000]N) has its strands flipped there
+    if not known:
+        call["svtype"] = classify(call["chrom_a"], call["chrom_b"], call["strands"])
+    if not call["strands"]:  # e.g. Manta <DEL>/<DUP> carry no strand info
+        call["strands"] = _DEFAULT_STRANDS.get(call["svtype"], "")
+    return call
 
 
 def event_key(rec):
@@ -724,7 +730,7 @@ def event_key(rec):
 - [ ] **Step 4: Run — expect pass**
 
 Run: `python3 -m pytest sv_compare/tests/test_svtype.py -q`
-Expected: `12 passed`
+Expected: `13 passed`
 
 - [ ] **Step 5: Commit**
 
@@ -945,6 +951,12 @@ def test_read_bedpe_utf8(tmp_path):
     bedpe.write_bytes(("#CHROM_A\tSTART_A\tEND_A\tCHROM_B\tSTART_B\tEND_B\tID\tSTRAND_A\tSTRAND_B\tTYPE\tFILTER\tgene1\n"
                        "1\t99\t101\t1\t499\t501\tsv1\t+\t-\tDEL\tPASS\tG\u00e9NE\n").encode("utf-8"))
     assert read_bedpe(str(bedpe))[0]["gene1"] == "G\u00e9NE"
+
+
+def test_read_bedpe_classifies_after_ordering(tmp_path):
+    path = write_bedpe(tmp_path, "x.bedpe", [bedpe_row("1", 5000, "1", 1000, "-+", "BND")])
+    c = read_bedpe(path)[0]
+    assert (c["pos_a"], c["pos_b"], c["strands"], c["svtype"]) == (1000, 5000, "+-", "DEL")
 ```
 
 - [ ] **Step 2: Run — expect failure**
@@ -988,10 +1000,7 @@ def read_bedpe(path):
             chrom_a, chrom_b = row["#CHROM_A"], row["CHROM_B"]
             strands = row["STRAND_A"] + row["STRAND_B"]
             declared = base_type(row["TYPE"])
-            if declared in ("DEL", "DUP", "INV", "INS") and chrom_a == chrom_b:
-                svtype = declared
-            else:
-                svtype = classify(chrom_a, chrom_b, strands)
+            known = declared if declared in ("DEL", "DUP", "INV", "INS") and chrom_a == chrom_b else ""
             call = {
                 "id": row["ID"],
                 "chrom_a": chrom_a,
@@ -999,7 +1008,7 @@ def read_bedpe(path):
                 "chrom_b": chrom_b,
                 "pos_b": _mid(row["START_B"], row["END_B"]),
                 "strands": strands,
-                "svtype": svtype,
+                "svtype": known,
                 "filter": row["FILTER"],
                 "passed": row["FILTER"] == "PASS",
                 "callers": tuple(sorted(c for c in str(info.get("Callers", "")).split(",") if c)),
@@ -1007,14 +1016,17 @@ def read_bedpe(path):
             }
             for col in ANNOTATION_COLUMNS:
                 call[col] = row.get(col, ".") or "."
-            calls.append(order_breakpoints(call, PAIRED_COLUMNS))
+            order_breakpoints(call, PAIRED_COLUMNS)
+            if not known:  # classify after ordering so type and strands agree
+                call["svtype"] = classify(call["chrom_a"], call["chrom_b"], call["strands"])
+            calls.append(call)
     return calls
 ```
 
 - [ ] **Step 4: Run — expect pass**
 
 Run: `python3 -m pytest sv_compare/tests/test_bedpe.py -q`
-Expected: `3 passed`
+Expected: `4 passed`
 
 - [ ] **Step 5: Commit**
 
@@ -1848,11 +1860,17 @@ def test_incomplete_pair_is_skipped(tmp_path):
     assert json.loads((tmp_path / "out" / "summary_deid.json").read_text())["meta"]["n_pairs_skipped"] == 1
 
 
-def test_sample_labels_do_not_follow_pairing_order():
+def test_sample_labels_are_a_random_permutation(monkeypatch):
     pairs = ["A__N", "B__N", "C__N", "D__N"]
     labels = sample_labels(pairs)
-    assert sorted(labels.values()) == ["S1", "S2", "S3", "S4"]
-    assert sample_labels(list(reversed(pairs))) == labels
+    assert set(labels) == set(pairs) and sorted(labels.values()) == ["S1", "S2", "S3", "S4"]
+
+    class Reverse(object):  # stands in for random.SystemRandom: order comes from the shuffle only
+        def shuffle(self, items):
+            items.reverse()
+    monkeypatch.setattr(sv_compare.cli.random, "SystemRandom", Reverse)
+    assert sample_labels(pairs) == {"D__N": "S1", "C__N": "S2", "B__N": "S3", "A__N": "S4"}
+    assert pairs == ["A__N", "B__N", "C__N", "D__N"]   # caller's list untouched
 
 
 def test_caller_missing_in_one_run_is_reported_and_not_attributed(tmp_path, capsys):
@@ -1913,8 +1931,8 @@ Example:
   python3 -m sv_compare.cli --runs runs.tsv --oncokb cancerGeneList.tsv --label wgs --outdir out/wgs
 """
 import argparse
-import hashlib
 import os
+import random
 import sys
 
 from .attribute import attribute
@@ -2029,9 +2047,10 @@ def compare_pair(pair, runs, baseline, genes, window, raw_window):
 
 
 def sample_labels(pairs):
-    """{pair: 'S1'..'Sn'} in sha256 order of the pair name, so labels do not follow the pairing file."""
-    ordered = sorted(pairs, key=lambda p: hashlib.sha256(p.encode("utf-8")).hexdigest())
-    return {p: "S{}".format(i + 1) for i, p in enumerate(ordered)}
+    """{pair: 'S1'..'Sn'} in a random order, so labels cannot be recomputed from the pairing file."""
+    shuffled = list(pairs)
+    random.SystemRandom().shuffle(shuffled)
+    return {p: "S{}".format(i + 1) for i, p in enumerate(shuffled)}
 
 
 def main(argv=None):
@@ -2101,7 +2120,7 @@ if __name__ == "__main__":
 - [ ] **Step 4: Run the full suite — expect pass**
 
 Run: `python3 -m pytest sv_compare/tests -q`
-Expected: `54 passed`
+Expected: `56 passed`
 
 - [ ] **Step 5: Commit**
 
@@ -2197,6 +2216,8 @@ python3 -m sv_compare.cli \
 #!/bin/bash
 # Render an Iris job script from a template.
 # Usage: render.sh <template> <out> <WORKROOT> <ASSAY wgs|wes> [RUN r0|r1|r2] [NXF_SETUP]
+# Each value must be a single line: write a multi-command NXF_SETUP with ';' or '&&'
+# (e.g. "module load java && module load nextflow"); newlines break the sed substitution.
 set -euo pipefail
 template=$1; out=$2; workroot=$3; assay=$4; run=${5:-}; nxf_setup=${6:-true}
 case "$assay" in wgs) assaytype=genome ;; wes) assaytype=exome ;; *) echo "assay must be wgs or wes" >&2; exit 1 ;; esac
@@ -2303,6 +2324,7 @@ touch "$B/delly/$P.delly.vcf.gz" "$B/delly/${P}_DEL.delly.vcf.gz" "$B/brass/T.1-
 printf '##x\n#CHROM_A\tNORMAL_ID\tgene1\tsite1\n' > "$B/combined_svs/$P.unfiltered.bedpe"
 sv_compare/iris/trace_summary.sh $T/launch
 sv_compare/iris/outputs_summary.sh $T/res
+sv_compare/iris/outputs_summary.sh $T/res | grep -c 'TA\|NB' || true
 sv_compare/iris/outputs_summary.sh $T/res | grep -cF -e 'T.1' -e '1-x' -e 'N+2' -e '2.y' || true
 echo '{"counts":[{"level":"raw","caller":"manta","run":"R0","n":3},{"level":"raw","caller":"manta","run":"R1","n":3}],"genes":[]}' > $T/s.json
 python3 sv_compare/iris/stable_callers.py $T/s.json
@@ -2366,7 +2388,7 @@ Expected: four lines with commit hashes matching the pushed branches.
 hpcgate run 'cd WORKROOT/code/sv-compare && python3 -m pytest sv_compare/tests -q 2>&1 | tail -3 || python3 -c "import sv_compare.cli; print(\"import ok\")"'
 ```
 
-Expected: `54 passed`, or `import ok` if pytest is not installed on Iris.
+Expected: `56 passed`, or `import ok` if pytest is not installed on Iris.
 
 - [ ] **Step 4: Get the OncoKB gene list onto Iris**
 
