@@ -37,6 +37,7 @@ These outputs are:
 - `pileup`: Per tumor-normal-pair, the Conpair-generated SNP pileup files.
 - `multiqc`: A summary report of FASTQ/BAM QC metrics from Picard, fastp and other tools. 
 - `qualimap`: Per-sample BAM file alignment metrics in text and html files.
+- `hlahd`: Per normal sample, HLA class I typing by HLA-HD: `<normal>_final.result.txt` (best allele pair per gene; `-` in the second column means homozygous) and `<normal>_<gene>.est.txt` (per-gene candidates), plus `<normal>.hla.txt`, the same class I calls in POLYSOLVER `winners.hla.txt` layout (homozygous genes repeat the allele) as used by neoantigen prediction and `meta_data`.
 
 ## Somatic data
 
@@ -148,7 +149,6 @@ These outputs are:
   - `*.germline.final.maf`: Filtered mutations from HaplotypeCaller and Strelka2, annotated with mutational effects and zygosity, as [described elsewhere](variant-annotation-and-filtering.md#germline-snvs-and-indels).
   - `intermediate_files/*`: 3 intermediate vcf files contains all mutations before any filter after mutect and strelka, mutations after bcftools filter by `FILTER=PASS`, and gnomAD filter.
 - `combined_svs`: Combined Delly, Manta and SvABA SV calls per normal sample.
-- `hlahd`: HLA-HD typing of the normal sample: `<normal>_final.result.txt` (best allele pair per gene; `-` in the second column means homozygous) and `<normal>_<gene>.est.txt` (per-gene candidates), plus `<normal>.hla.txt`, the same class I calls in POLYSOLVER `winners.hla.txt` layout (homozygous genes repeat the allele) as used by neoantigen prediction and `meta_data`.
   - `*.unfiltered.bedpe`: Unfiltered germline SVs from combined Delly, Manta and SvABA SV calls.
   - `*.final.bedpe`: Filtered germline SVs from combined Delly, Manta and SvABA SV calls
   - `intermediate_files/*`: 3 intermediate combined SV files:
