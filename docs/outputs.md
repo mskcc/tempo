@@ -148,6 +148,7 @@ These outputs are:
   - `*.germline.final.maf`: Filtered mutations from HaplotypeCaller and Strelka2, annotated with mutational effects and zygosity, as [described elsewhere](variant-annotation-and-filtering.md#germline-snvs-and-indels).
   - `intermediate_files/*`: 3 intermediate vcf files contains all mutations before any filter after mutect and strelka, mutations after bcftools filter by `FILTER=PASS`, and gnomAD filter.
 - `combined_svs`: Combined Delly, Manta and SvABA SV calls per normal sample.
+- `hlahd`: HLA-HD typing of the normal sample: `<normal>_final.result.txt` (best allele pair per gene; `-` in the second column means homozygous) and `<normal>_<gene>.est.txt` (per-gene candidates).
   - `*.unfiltered.bedpe`: Unfiltered germline SVs from combined Delly, Manta and SvABA SV calls.
   - `*.final.bedpe`: Filtered germline SVs from combined Delly, Manta and SvABA SV calls
   - `intermediate_files/*`: 3 intermediate combined SV files:
