@@ -165,7 +165,7 @@ workflow alignment_wf
           .multiMap { idSample, bam, bai, target ->
             bams:    tuple([id: idSample, target: target], bam, bai)
             targets: tuple([id: idSample, target: target],
-                           params.assayType == "genome" ? [] : targetsMap[target].targetsBed)
+                           params.assayType == "genome" ? [] : targetsMap[target].abra2TargetsBed)
           }
           .set { abraInput }
 
