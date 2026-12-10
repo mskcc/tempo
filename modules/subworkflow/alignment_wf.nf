@@ -1,7 +1,8 @@
 include { SplitLanesR1; SplitLanesR2 } from '../process/Alignment/SplitLanes' 
 include { AlignReads }                 from '../process/Alignment/AlignReads'
 include { MergeBamsAndMarkDuplicates } from '../process/Alignment/MergeBamsAndMarkDuplicates'
-include { RunBQSR }                    from '../process/Alignment/RunBQSR' 
+include { RunBQSR }                    from '../process/Alignment/RunBQSR'
+include { ABRA2 }                      from '../nf-core/abra2/main'
 
 workflow alignment_wf
 {
@@ -157,7 +158,41 @@ workflow alignment_wf
         .set { groupedBam }
 
       MergeBamsAndMarkDuplicates(groupedBam)
-      RunBQSR(MergeBamsAndMarkDuplicates.out.mdBams,
+
+      if (params.abra2) {
+        // --abra2TargetsBed overrides the kit's targetsBed; fall back to it when unset or missing
+        def abra2TargetsBed = params.abra2TargetsBed ? file(params.abra2TargetsBed) : null
+        if (abra2TargetsBed && !abra2TargetsBed.exists()) {
+          log.warn "--abra2TargetsBed ${params.abra2TargetsBed} not found; ABRA2 uses the capture kit targets.bed instead"
+          abra2TargetsBed = null
+        }
+        MergeBamsAndMarkDuplicates.out.mdBams
+          .multiMap { idSample, bam, bai, target ->
+            bams:    tuple([id: idSample, target: target], bam, bai)
+            targets: tuple([id: idSample, target: target],
+                           params.assayType == "genome" ? [] : (abra2TargetsBed ?: targetsMap[target].targetsBed))
+          }
+          .set { abraInput }
+
+        // --no-edge-ci (conf/modules.config) keeps edge indels that crash Manta out of ABRA2's output
+        ABRA2(
+          abraInput.bams,
+          Channel.value([[id: 'genome'], referenceMap.genomeFile]),
+          Channel.value([[id: 'genome'], referenceMap.genomeIndex]),
+          abraInput.targets,
+          Channel.value([[:], []]),   // gtf: RNA-only, unused
+          Channel.value([[:], []])    // known_indels: tempo's knownIndels is a multi-file glob; --in-vcf takes one
+        )
+
+        bamsForBQSR = ABRA2.out.bam
+          .join(ABRA2.out.bai, failOnMismatch: true, failOnDuplicate: true)
+          .map { meta, bam, bai -> tuple(meta.id, bam, bai, meta.target) }
+      }
+      else {
+        bamsForBQSR = MergeBamsAndMarkDuplicates.out.mdBams
+      }
+
+      RunBQSR(bamsForBQSR,
               Channel.value([
                 referenceMap.genomeFile,
                 referenceMap.genomeIndex,
