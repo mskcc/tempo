@@ -160,11 +160,17 @@ workflow alignment_wf
       MergeBamsAndMarkDuplicates(groupedBam)
 
       if (params.abra2) {
+        // --abra2TargetsBed overrides the kit's targetsBed; fall back to it when unset or missing
+        def abra2TargetsBed = params.abra2TargetsBed ? file(params.abra2TargetsBed) : null
+        if (abra2TargetsBed && !abra2TargetsBed.exists()) {
+          log.warn "--abra2TargetsBed ${params.abra2TargetsBed} not found; ABRA2 uses the capture kit targets.bed instead"
+          abra2TargetsBed = null
+        }
         MergeBamsAndMarkDuplicates.out.mdBams
           .multiMap { idSample, bam, bai, target ->
             bams:    tuple([id: idSample, target: target], bam, bai)
             targets: tuple([id: idSample, target: target],
-                           params.assayType == "genome" ? [] : targetsMap[target].abra2TargetsBed)
+                           params.assayType == "genome" ? [] : (abra2TargetsBed ?: targetsMap[target].targetsBed))
           }
           .set { abraInput }
 
