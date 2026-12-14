@@ -15,6 +15,7 @@ process SomaticDellyCall {
   script:
   """
   delly sr \
+    --threads ${task.cpus} \
     --svtype ${svType} \
     --genome ${genomeFile} \
     --exclude ${svCallingExcludeRegions} \
