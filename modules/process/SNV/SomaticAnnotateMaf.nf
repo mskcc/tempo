@@ -44,10 +44,16 @@ process SomaticAnnotateMaf {
     --output-maf ${outputPrefix}.raw.maf \
     --filter-vcf 0
     
+  if [ "${! ["test","test_singularity"].contains(workflow.profile) ? true : false}" == "true" ] ; then
   python /usr/bin/oncokb_annotator/MafAnnotator.py \
-    -u "https://legacy.oncokb.org/api/v1" \
+    -u "https://data-legacy.oncokb.aws.mskcc.org/api/v1/" \
     -i ${outputPrefix}.raw.maf \
     -o ${outputPrefix}.raw.oncokb.maf
+  else
+  echo -en "\$(head -2 ${outputPrefix}.raw.maf | tail -1)" > ${outputPrefix}.raw.oncokb.maf
+  echo -e "mutation_effect\\toncogenic\\tLEVEL_1\\tLEVEL_2A\\tLEVEL_2B\\tLEVEL_3A\\tLEVEL_3B\\tLEVEL_4\\tLEVEL_R1\\tLEVEL_R2\\tLEVEL_R3\\tHighest_level\\tcitations" >> ${outputPrefix}.raw.oncokb.maf
+  sed 's/\$/\\t\\t\\t\\t\\t\\t\\t\\t\\t\\t\\t\\t\\t/' ${outputPrefix}.raw.maf | tail -n +2 >> ${outputPrefix}.raw.oncokb.maf
+  fi
 
   Rscript --no-init-file /usr/bin/filter-somatic-maf.R \
     --tumor-vaf ${params.somaticVariant.tumorVaf} \
@@ -58,6 +64,7 @@ process SomaticAnnotateMaf {
     --gnomad-allele-frequency ${params.somaticVariant.gnomadAf} \
     --normal-panel-count ${params.somaticVariant.ponCount} \
     --maf-file ${outputPrefix}.raw.oncokb.maf \
-    --output-prefix ${outputPrefix}
+    --output-prefix ${outputPrefix} \
+    --onco ${["test","test_singularity"].contains(workflow.profile) ? "\$(echo '[]' > empty.json && echo empty.json)" : "'https://data-legacy.oncokb.aws.mskcc.org/api/v1/genes/'" }
   """
 }
