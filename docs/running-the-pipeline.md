@@ -24,7 +24,7 @@ _Note: [The number of dashes matters](nextflow-basics.md)._
 * `--mapping/--bamMapping <tsv>` is required except running in `--aggregate [tsv]` mode. When `--mapping [tsv]` is provided, FASTQ file paths are expected in the TSV file, and the pipeline will start from FASTQ files and go through all steps to generate BAM files. When `--bamMapping [tsv]` if provided, BAM file paths are expected in the TSV file. See [The Mapping File](running-the-pipeline.md#input-files) and [Execution Mode](running-the-pipeline.md#execution-mode) for details.
 * `--pairing <tsv>` is required when `--somatic` and/or `--germline` are enabled. `--pairing <tsv>` is not needed when you are running BAM generation part only, even if you are doign it with `--QC`( or `--QC` and `--aggregate`) enabled. See [The Mapping File](running-the-pipeline.md#input-files) and [Execution Mode](running-the-pipeline.md#execution-mode) for details.
 * `-profile` loads the preset configuration required to run the pipeline in the supported environment. Accepted values are `juno` and `awsbatch` for execution on the [Juno cluster](juno-setup.md) or on [AWS Batch](aws-setup.md), respectively. `-profile test_singularity` is for testing on `juno`.
-* `--assayType` ensures appropriate resources are allocated for indicated assay type. Only `exome` or `genome` is supported. Default is exome. Note: Please also make sure this value matches the `TARGET` field you put in the mapping.tsv file. Available TARGET field value for `exome` are `idt` or `agilent`i (can be mixed), for `genome` is `wgs`.
+* `--assayType` ensures appropriate resources are allocated for indicated assay type. Only `exome` or `genome` is supported. Default is exome. Note: Please also make sure this value matches the `TARGET` field you put in the mapping.tsv file. Available TARGET field values for `exome` are the bait set folders under `<targets_base>/exome` (`idt` or `agilent` by default; these can be mixed), and for `genome` is `wgs`. See [custom target files](reference-files.md#custom-target-files).
 * `--workflows` inidicates which [sub-workflows](sub-workflows.md) should be executed for this run. Possible options are `snv`, `sv`, `mutsig`, `germSNV`, `germSV`, `lohhla`, `facets`,`qc`, and `msisensor`. Multiple arguments can be provided in quotation marks (i.e. `--workflows="snv,qc"`). 
 
 **Section arguments:**
@@ -64,7 +64,7 @@ The header lines are mandatory in the following files, but not the order of thei
 Tempo checks for the following aspects:
 1. Duplicated rows
 2. Valid headers
-3. Concordance of given `--assayType` and `TARGET` field in mapping file. (for `exome` are `idt` or `agilent`, for `genome` is `wgs`)
+3. Concordance of given `--assayType` and `TARGET` field in mapping file. (for `exome` are the bait sets under `<targets_base>/exome`, e.g. `idt` or `agilent`; for `genome` is `wgs`)
 4. Concordance of `TARGET` field in mapping file for Tumor/Normal pairs that is defined in pairing file.
 5. File paths in the mapping file are all valid
 6. File extentions in the mapping file
@@ -101,7 +101,7 @@ Example:
 |tumor_sample_1|agilent|...|...|
 |tumor_sample_1|agilent|tumor1_L00N_R01.fastq.gz|tumor1_L00N_R02.fastq.gz|
 
-Accepted values for the **TARGET** column are `agilent`, `idt` or `wgs`. Please note `idt` and `agilent` can be mixed and are valid when `--assayType exome`. But `wgs` can not be mixed with any other value, and is only valid when `--assayType genome`\
+Accepted values for the **TARGET** column are the names of the bait set folders under `--targets_base` (by default `agilent`, `idt` or `wgs`). To use your own bait set, only a `targets.bed` and `baits.bed` are needed; see [custom target files](reference-files.md#custom-target-files). Please note exome bait sets such as `idt` and `agilent` can be mixed and are valid when `--assayType exome`. But `wgs` can not be mixed with any other value, and is only valid when `--assayType genome`\
 
 Read further details on these parameters [here](reference-files.md#genomic-intervals).
 
