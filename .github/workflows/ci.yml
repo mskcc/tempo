@@ -42,7 +42,7 @@ jobs:
       - name: Download and extract test-data
         # If your data is public this will work. If it's private, see notes below.
         run: |
-          wget -O test-data.tar.gz --no-check-certificate 'https://drive.usercontent.google.com/download?export=download&confirm=no_antivirus&id=13zUVw4BZ0_5QAW7zmdCsZ_CZDHbNxyMV'
+          wget -O test-data.tar.gz --no-check-certificate 'https://drive.usercontent.google.com/download?export=download&confirm=no_antivirus&id=1QvHPY69rkHD38w-nLkcoCBkdCfxD5Vz_'
           tar -xzvf test-data.tar.gz
 
       - name: Install Python deps (if requirements.txt exists)

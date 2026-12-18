@@ -26,13 +26,12 @@ Contact us if you are interested in support for other sequencing assays or captu
 
 The bait and target files are provided by the kit manufacturer. These are used to estimate bait- and target-level coverage metrics as well as for variant calling.
 
-We add 5 bp to each end of exons in the target file to make sure splice site mutations can be called:
+Tempo adds 5 bp to each end of the regions in the target file to make sure splice site mutations can be called. This is done by the pipeline itself (see [Custom target files](#custom-target-files)), equivalent to:
 ``` shell
 bedtools slop \
     -g b37.chrom.sizes \
     -i targets.bed \
-    -r 5 \
-    -l 5 \
+    -b 5 \
     > targets.plus5bp.bed
 ```
 
@@ -46,40 +45,78 @@ gatk IntervalListToBed \
 
 ## Custom target files
 
-Required target files have already been built for Agilent and IDT exome baits and can be used readily with Tempo. Read this section if you have a different target design in mind. 
+Target files have already been set up for Agilent and IDT exome baits and can be used readily with Tempo. Read this section if you have a different target design in mind.
 
 ### Required files
 
-* `targets.bed`: The targets file can be obtained from the provider of the baitset. If you only have the file in gzipped format, please run `zcat <targets>.bed.gz > <targets>.bed`. In practice, we alter this file to have 5 bp padding on each region in both directions. Padding can be added using the `slop` subcommand of `bedtools`. 
-* `targets.bed.gz`: You also need a gzipped copy of the `targets.bed` file. Create with `bgzip`
-* `targets.bed.gz.tbi`: The above file will need to be indexed with `tabix`.
-* `targets.interval_list`: The bed file can be used as input to create the interval list. Create using the `BedToIntervalList` tools from gatk.
-* `baits.interval_list`: The baits file can also be obtained from the provider of the baitset, typically as a bed file. Create the interval list using the `BedToIntervalList` tool from gatk. If a bait bed file is not provided, you can copy or link to `targets.interval_list` instead.
-* `coding.bed`: This file will be used to calculate TMB. The known coding regions of the reference should first be downloaded (ex: [EnsGene for hg19](https://genome.ucsc.edu/cgi-bin/hgTables?hgsid=1138949195_54NfeOmJerLbPvAdqAA6vaGWonRr&clade=mammal&org=Human&db=hg19&hgta_group=genes&hgta_track=ensGene&hgta_table=0&hgta_regionType=genome&position=chrX%3A15%2C578%2C261-15%2C621%2C068&hgta_outputType=bed&hgta_outFileName=)) and then be intersected with the targets file using `bedtools`. The result should subsequently be sorted and merged with `bedtools`. 
+For each bait set, you only need to supply two BED files:
+
+* `targets.bed`: The regions targeted by the bait set, as obtained from the provider of the bait set. Provide the regions **without** padding; Tempo adds the 5 bp padding itself. If you only have the file in gzipped format, please run `zcat <targets>.bed.gz > targets.bed`.
+* `baits.bed`: The bait (probe) regions, also obtained from the provider of the bait set. If a bait BED file is not available, copy or link `targets.bed` to `baits.bed`.
+
+Both files must use the same contig names as the reference genome (e.g. `1`, `2`, ..., `X`, `Y`, `MT` for GRCh37, without a `chr` prefix). Only the first three columns are used, and the files do not need to be sorted or merged beforehand.
+
+From these two files, Tempo's `CreateBaitsetFiles` process creates everything else it needs for each bait set at runtime:
+
+| File created by Tempo | How it is made | Used for |
+|:---|:---|:---|
+| targets/baits BED | `targets.bed` / `baits.bed` sorted and merged with `bedtools` | input to all of the files below |
+| targets/baits interval lists | `gatk BedToIntervalList` against the reference sequence dictionary | `CollectHsMetrics` |
+| targets + 5 bp BED (plain, and `bgzip`-ed with `tabix` index) | `bedtools slop -b 5` | scattered intervals for variant calling, Strelka2 call regions, Qualimap and Alfred QC |
+| coding BED | targets intersected with the assembly's [coding regions BED](#coding-regions), then sorted and merged | TMB calculation |
+
+You no longer need to make interval lists, padded or compressed target files, or a per-bait-set `coding.bed` yourself.
 
 ### Input to Tempo
 
-You should designate a folder just for the required file. This folder will be input as a parameter called `targets_base`, and all of your targets should be placed there. The folder structure should looks as follows:
+Designate a folder for your target files. This folder is given to Tempo with the parameter `--targets_base`. Inside it, bait sets are grouped by assay type (`exome` or `genome`, matching `--assayType`), with one folder per bait set:
 ``` shell
 <targets_base folder>
-├── <target name 1>
-├── <target name 2>
-└── <target name 3>
+├── exome
+│   ├── <target name 1>
+│   │   ├── baits.bed
+│   │   └── targets.bed
+│   └── <target name 2>
+│       ├── baits.bed
+│       └── targets.bed
+└── genome
+    └── wgs
+        ├── baits.bed
+        └── targets.bed
 ```
-You can have as many targets as you like. Under each folder are the 6 target files previously described. For example:
+You can have as many bait sets as you like. The name of each bait set folder is the value to use in the `TARGET` column of the [mapping file](running-the-pipeline.md#input-files). Files can be copied or linked (soft or hard links), but must be named exactly `targets.bed` and `baits.bed`. For example:
 ``` shell
-<targets_base folder>/agilent/
-├── baits.interval_list -> ../../baits/AgilentExon_51MB_b37_v3_baits.interval_list
-├── coding.bed -> ../../coding_regions/AgilentExon_51MB_b37_v3_baits.coding.sorted.merged.bed
-├── targets.bed -> ../../targets/AgilentExon_51MB_b37_v3_targets.plus5bp.bed
-├── targets.bed.gz -> ../../targets/AgilentExon_51MB_b37_v3_targets.plus5bp.bed.gz
-├── targets.bed.gz.tbi -> ../../targets/AgilentExon_51MB_b37_v3_targets.plus5bp.bed.gz.tbi
-└── targets.interval_list -> ../../targets/AgilentExon_51MB_b37_v3_targets.interval_list
+<targets_base folder>/exome/agilent/
+├── baits.bed -> ../../../baits/AgilentExon_51MB_b37_v3_baits.bed
+└── targets.bed -> ../../../targets/AgilentExon_51MB_b37_v3_targets.bed
 ```
-In this case, the files are symbolically linked to the original. Whether soft links or hard links are used, the files in this folder should strictly match the names `coding.bed`, `baits.interval_list`, `targets.interval_list`, `targets.bed`, `targets.bed.gz`, `targets.bed.gz.tbi`. 
 
-When running Tempo, use the parameter `--targets_base <targets_base folder>` so that Nextflow will know where to find your target files. 
-When running with `--assayType genome`, only the `<targets_base>/wgs` target folder will be available. Conversely, the `<targets_base>/wgs` target folder will not be available when `--assayType genome` is not set.
+When running Tempo, use the parameter `--targets_base <targets_base folder>` so that Nextflow will know where to find your target files. Only the bait sets under `<targets_base>/<assayType>` are available in a run. With `--assayType genome`, the bait set must be named `wgs`, and its `targets.bed` and `baits.bed` should both contain the [callable regions for genomes](#callable-regions-for-genomes).
+
+## Coding Regions
+
+TMB is calculated over the coding regions covered by each bait set. Tempo builds this per bait set (see above) from a single coding regions BED for each reference assembly, which is set as `codingRegions` in the [references configuration file](https://github.com/mskcc/tempo/blob/master/conf/references.config). Unlike the target files, this file does not change between bait sets.
+
+The file can be regenerated with [`scripts/make_coding_regions.sh`](https://github.com/mskcc/tempo/blob/master/scripts/make_coding_regions.sh), which requires `bedtools`:
+``` shell
+# GRCh37: writes ensGene.all_CODING_exons.reference.bed
+scripts/make_coding_regions.sh --genome GRCh37
+
+# GRCh38: writes gencodeV49.all_CODING_exons.reference.bed
+scripts/make_coding_regions.sh --genome GRCh38 --gencode-version 49
+```
+Run `scripts/make_coding_regions.sh --help` for all options, including using a local copy of the annotation table instead of downloading it.
+
+The script downloads a gene annotation table from the UCSC Genome Browser: the Ensembl Genes table (`ensGene`) for hg19, or the GENCODE comprehensive table (`wgEncodeGencodeCompV<N>`) for hg38. It then:
+1. takes the exons of all transcripts with an annotated coding sequence (CDS),
+2. intersects them with the coding span (CDS start to CDS end) of every transcript in the table,
+3. sorts and merges the result, and for GRCh37 removes the `chr` prefix from contig names.
+
+For GRCh37, this reproduces the file distributed with Tempo exactly (tested with `bedtools` v2.31.1), and the script warns if the downloaded table differs from the one originally used.
+
+::: tip Note
+Because exons are intersected with the coding *span* of every transcript (which includes introns), the result also contains untranslated exon sequence that falls within another transcript's coding span. For GRCh37 this makes the file larger (about 47 Mb) than the strict set of coding exons (about 37 Mb), which is what the UCSC Table Browser's "Coding Exons" output gives.
+:::
 
 ## RepeatMasker and Mappability Blacklist
 BED files with genomic repeat and mappability information are used to annotate the VCFs with somatic and germline SNV/indels. These data are from [RepeatMasker](http://www.repeatmasker.org/) and the [ENCODE consortium](http://rohsdb.cmb.usc.edu/GBshape/ENCODE/index.html), and the files are retrieved from the [UCSC Genome Browser](https://genome.ucsc.edu) and parsed as such:
