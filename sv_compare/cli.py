@@ -20,8 +20,9 @@ COUNT_FIELDS = ["sample", "run", "level", "caller", "svtype", "passed", "n"]
 MATCH_FIELDS = ["sample", "comparison", "level", "category", "changes", "svtype", "shift",
                 "base_call", "new_call", "base_callers", "new_callers", "base_filter", "new_filter",
                 "filter_note", "attribution"]
-GENE_FIELDS = ["sample", "comparison", "level", "gene", "impact", "category", "effect_base",
-               "effect_new", "svtype", "base_call", "new_call", "filter_note", "attribution"]
+GENE_FIELDS = ["sample", "comparison", "level", "gene", "impact", "category", "changes", "effect_base",
+               "effect_new", "svtype", "shift", "base_call", "new_call", "base_callers", "new_callers",
+               "base_filter", "new_filter", "filter_note", "attribution"]
 
 
 def parse_args(argv):

@@ -138,3 +138,9 @@ def test_unknown_baseline_is_an_argument_error(tmp_path):
     runs.write_text("run\toutDir\tpairing\nR0\tx\ty\n")
     with pytest.raises(SystemExit):
         main(["--runs", str(runs), "--baseline", "R9", "--oncokb", "o.tsv", "--outdir", str(tmp_path / "out")])
+
+
+def test_gene_rows_show_what_changed():
+    from sv_compare.cli import GENE_FIELDS
+    for f in ("changes", "shift", "base_callers", "new_callers", "base_filter", "new_filter"):
+        assert f in GENE_FIELDS
