@@ -16,15 +16,10 @@ process SomaticMergeSVs {
 
   script:
   outputPrefix = "${idTumor}__${idNormal}"
-  vcfMap = [:]
-  for (i in 1..callerNames.size()){
-    vcfMap.put(callerNames[i-1], Vcfs[i-1])
-  }
-  labelparam = callerNames.sort().join(",")
-  inVCFs = ""
-  for (i in callerNames.sort()){
-    inVCFs += " " + vcfMap[i]
-  }
+  // keep each caller name with its VCF while sorting, and don't sort callerNames in place
+  def callerVcfs = [callerNames, Vcfs].transpose().sort(false) { it[0] }
+  def labelparam = callerVcfs.collect { it[0] }.join(",")
+  def inVCFs = callerVcfs.collect { it[1] }.join(" ")
   passMin = callerNames.size() > 2 ? 2 : 1
   """
   mergesvvcf \\
